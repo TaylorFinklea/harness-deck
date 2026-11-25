@@ -158,6 +158,13 @@ One line each; detail in decisions.md + git log.
   Homebrew service recognition in doctor. Go/browser CI pass; both macOS
   architectures signed and notarized, tap updated, local Homebrew upgrade and
   doctor verified. Validation: current-state.md; rationale: decisions.md.
+- **v0.2.18 release** _(2026-11-22)_ — PR #2: trust boundary enforced in code
+  (request guard: trusted networks, Host allowlist, cross-origin protection,
+  body cap; answer validation; nonce CSP on report pages), Go 1.27.4 toolchain
+  pin + govulncheck in CI/release, Markdown paren-link + URL-redaction fixes,
+  new screenshots, repo-root tidy, and the `site/` landing page on GitHub
+  Pages. Release notes carry the LAN-only `trusted_networks` upgrade warning.
+  Rationale: decisions.md 2026-11-19.
 
 ## Now (sequenced 2026-06-10 — product review w/ audit)
 
