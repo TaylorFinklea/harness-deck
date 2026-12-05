@@ -982,6 +982,96 @@ the stored opencode-go key, or the web session) flips the flag back on. Test
 `TestOpenCodeFeatureFlagged` pins the gate. `opencode_cookie` /
 `opencode_workspace_id` / `opencode_days` stay parseable.
 
+## 2026-06-30 — Beads Backlog viewer (Phase 1, read-only)
+
+A **Backlog** view over the `bd` (beads) issue tracker — the cockpit for the
+multi-repo beads pilot. Bead `harness-deck-5ph.1`. Spec/plan in
+`phases/beads-backlog-viewer-{spec,plan}.md`.
+
+**Live server-side view, not a report block.** Beads data is live + external, so
+it mirrors the `usage`/`agents` shape (adapter → cached snapshot → `/api/…` →
+dashboard view), not a `report.json` manifest block. The block registry has no
+precedent for server-computed content, so **no new block type and no
+`TestRegistryCrossCheck` involvement**. `internal/beads` mirrors `internal/usage`
+(a `Monitor` with its own goroutine + RWMutex snapshot) and `internal/projects`
+(discovery).
+
+**Discover by `.beads/`, not `.docs/ai`.** Greenfield repos (tga, portfolio-new)
+have `.beads/` and no `.docs/ai`, so beads discovery is independent of the
+projects view and keys on the `.beads/` dir. The pilot has grown to ~23 repos
+under `~/git`; the view sorts them by open-issue count so active repos lead.
+
+**Graph edges from structured JSON, not mermaid.** `bd dep tree --format=mermaid`
+exists, but the graph is built from `blocked --json`'s `blocked_by[]` (blocks
+edges) + `list --json`'s `parent` (parent-child) — 4 `bd` reads/repo/refresh. The
+graph is a **hand-rolled inline-SVG layered DAG** (longest-path layering) built
+client-side with `createElementNS`, colored by theme classes — keeps the
+zero-dependency rule (no mermaid lib, no npm).
+
+**Refresh cadence + SSE.** A separate `beads.Monitor` polls every `refresh_sec`
+(default 15s, not the 2s report watcher — shelling `bd` across ~23 repos is
+heavier) and broadcasts an SSE `beads` event on change; the frontend re-fetches.
+Opt-in via `beads.enabled` (default off), gated to the JS by `window.HD_BEADS` so
+a disabled deployment shows no extra tab. Drill-in (`/api/beads/{project}/{id}`)
+shells `bd show/dep/comments` on demand; the `{id}` is guarded by
+`beads.ValidID` (charset + flag-like rejection) before it reaches argv.
+
+**Two bugs caught in browser verification** (not by unit tests): (1) `List` used
+`bd list --status open`, which drops `in_progress` issues — a *claimed* issue
+rendered as a stub node in the graph; fixed to `bd list --json` minus closed. (2)
+the change fingerprint hashed `id|status|updated` only, so a **priority bump**
+(which bd doesn't stamp into `updated_at`) never fired `onChange` → no live SSE
+refresh; fixed to hash priority/title/blocked_by too. Both now have regression
+tests. Lesson: fingerprint every field the UI reflects, and verify live-refresh
+against a real external write, not just a status change.
+
+## 2026-07-02 — Beads actions (Phase 2: claim / close / create)
+
+Mutating actions on the Backlog view. Bead `harness-deck-5ph.2`. Spec/plan in
+`phases/beads-actions-{spec,plan}.md`.
+
+**Two-flag gate (`beads.writable`, default false), separate from `beads.enabled`.**
+A read-only cockpit stays read-only unless writes are explicitly opted in — no
+accidental close from a phone tap, and the view is safe to expose. Enforced
+server-side (403 on every write endpoint), independent of the `HD_BEADS_WRITABLE`
+JS flag (which is UX only). Chosen over reusing `beads.enabled` (which the bead
+hinted at) because mutating the pilot DBs warrants an explicit second switch.
+
+**Argv safety via `--flag=value` equals form.** `exec.Command` runs bd with no
+shell, so the only risk is flag-smuggling; the equals form binds a value even if
+it starts with `-`. `id` guarded by `ValidID`; `type`/`priority` are closed enums
+(`ValidType`/`ValidPriority`); title required. `bd create --silent` returns just
+the new id (no output parsing). No positional user input.
+
+**Write mutex on `beads.Client`.** bd's embedded Dolt is single-writer per repo;
+a `sync.Mutex` serializes Claim/Close/Create. Reads (the Monitor) stay unlocked —
+writes are user-paced, so a global write lock is enough (per-repo RWMutex deferred
+as YAGNI).
+
+**Freshness: `Monitor.RefreshNow`.** A write handler forces an immediate re-read +
+`OnChange` (SSE `beads`) so the mutation shows in ~1s instead of ≤`refresh_sec`.
+The frontend also fires a `hd:beads-refresh` DOM event as belt-and-suspenders.
+
+**Status re-check (409).** Claim/Close re-`Show` the issue and 409 if already
+closed — mirrors herdr's re-check-before-send; narrows acting on a stale UI (a
+TOCTOU window remains but bd is authoritative). Reuses the existing
+`beadsDetailer.Show` rather than duplicating it on the mutator interface.
+
+Browser-verified end-to-end (create→claim→close a throwaway repo) + 403/no-affordances
+when read-only. Scope guard: no edit/reopen/delete/dep-editing (future beads).
+
+## 2026-07-02 — Usage footer: per-window bars (5h + weekly)
+
+Branch `feat/usage-weekly-bars` (off main). The footer showed one percentage per
+provider (the 5-hour window); the weekly (`seven_day`) window was fetched but only
+stringified into the tooltip. Surfaced it as **structured data** — a new
+`usage.Window{Label,Percent,ResetAt}` slice on `Sample.Windows`, populated for
+codex + claude-code (both already fetch primary + secondary windows) — and render
+a **mini progress bar per window** in `usage.js` (label + filled bar + %,
+severity-colored via CSS in v1.css). Kept `Percent`/`Detail` for backward compat +
+tooltip. Budget-kind providers (openrouter, opencode) unchanged. Chose structured
+`Windows` over client-side parsing of the display string (fragile). Browser-verified.
+
 **Open follow-up (roadmap Later):** a real cloud-Zen usage source. Unknown
 whether the opencode-go api key can read account balance/usage headlessly, or
 whether that endpoint requires the web session (CodexBar's path). One
@@ -1071,3 +1161,284 @@ disruption, full real-adapter path). Confirmed: the needs-you view renders the
 card with the captured question; prefill buttons fill the field without
 submitting; Send delivers `pane run <pane> <text>` to herdr; the security guard
 rejects a `-`-leading answer with 400 (never reaching herdr); 0 console errors.
+## 2026-07-12 — macOS onboarding: root causes confirmed by experiment, not lore
+
+Fresh-machine install (mandalore) broke the README's headline phone/Tailscale
+path twice; both causes were confirmed with controls before fixing. (1) The
+macOS Application Firewall dropped inbound non-loopback connections to the
+launchd-run release binary while an Apple-signed `nc` on the same host/IP
+answered — per-binary filtering, silent (launchd services can't show the
+allow dialog). Follow-up experiments showed the verdict is **stateful**: after
+the ruleset was touched, an unallowlisted ad-hoc binary passed under both
+terminal and launchd. Consequence: doctor's firewall check dials the *running
+server* on a non-loopback interface (the true phone path) and falls back to a
+self-listen probe only when the server is down; the fix text names the binary
+path and warns it goes stale on `brew upgrade`. (2) The Mac App Store
+Tailscale build is sandboxed (`com.apple.security.app-sandbox`) — `tailscale
+cert --cert-file <path>` fails `operation not permitted` for **every** path,
+`/tmp` included. Consequence: `hdeck cert` uses `--cert-file - --key-file -`
+and classifies PEM blocks by type (never order), writing the files itself.
+
+## 2026-07-12 — Developer ID notarization, env-gated in GoReleaser
+
+Chosen over detect-and-guide-only: signing is the only fix where the user does
+nothing (ALF and Gatekeeper auto-allow Developer-ID-signed binaries). Wired as
+`notarize.macos` (quill, built into GoReleaser, signs bare binaries on the
+Linux runner) gated on `isEnvSet "MACOS_SIGN_P12"`, so releases keep working
+until Apple enrollment completes — verified by `goreleaser check` + a
+snapshot build with secrets unset (pipe skips cleanly). `hdeck doctor` stays
+regardless: `go install` builds are ad-hoc signed and signing never fixes them.
+
+## 2026-07-12 — Stay on deprecated `brews` (casks can't do brew services)
+
+GoReleaser v2.10 deprecated `brews` for `homebrew_casks`, but casks have no
+`brew services` support and the service block is the point (one command
+replaces the hand-pasted 30-line LaunchAgent with the author's personal label
+in SETUP.md). Formula generation still works with a deprecation warning.
+Revisit only if GoReleaser removes `brews` or Homebrew gives casks services.
+
+## 2026-07-12 — `hdeck cert` patches config as a raw map
+
+config.json is rewritten via `map[string]any`, not the typed Config struct, so
+fields a newer (or older) binary doesn't know about survive the round-trip —
+graceful-degradation applied to writes. Cost: `json.MarshalIndent` reorders
+keys alphabetically. Malformed config is an error, never a silent wipe;
+`public_url` is only filled when empty. Renewal stays a documented scheduled
+`hdeck cert --renew` (no-op >30d validity), NOT auto-renew inside `serve`.
+
+## 2026-07-12 — p12 assembly: user-run script, not agent-run, on a deny-rule hit
+
+Agent's `Write(**/*.p12)` deny rule blocked an `openssl pkcs12 -export` Bash
+call (same effect via a different tool — correctly caught, not routed
+around). Interpreted as a deliberate boundary: agent may read keys, build
+CSRs, probe APIs, but must not be the one to mint the actual combined
+private-key+cert bundle. Resolution: agent wrote a reviewable script to
+scratch, user ran it themselves (`! bash <path>`) in-session. Script stored
+the p12 password only in Keychain (service `MACOS_SIGN_PASSWORD`), never
+echoed it. Precedent for future signing/credential-bundling asks in this
+repo: hand over a script for the user to execute, don't ask for the rule to
+be loosened.
+
+## 2026-07-12 — quill (anchore/quill v0.7.1) for p12 chain assembly
+
+Apple's per-account Developer ID Application cert download (via ASC API or
+the developer.apple.com portal) contains only the leaf cert + key — no
+intermediate/root. Without the full chain, Apple's notary service rejects
+with "signature does not include a secure timestamp" / "signature is
+invalid" (both misleading; the real cause is the missing chain). Used
+quill's own `p12 attach-chain` (sources the intermediate/root from this
+Mac's System Roots keychain + certs quill embeds internally, and internally
+calls `certchain.VerifyForCodeSigning` before writing) rather than hand-
+picking Apple's G2/Root certs with openssl — avoids a second guess-the-format
+step on top of the p12 assembly itself. Binary fetched from GitHub Releases
+with checksum verification (repo has no Homebrew formula/cask for quill).
+
+Gotcha for any future signing work here: **quill's sign-password env var is
+`QUILL_SIGN_PASSWORD`**, not `QUILL_P12_PASSWORD` — that name is specific to
+the `p12 attach-chain` subcommand (verified against quill's own source:
+`cmd/quill/cli/options/signing.go`'s `Signing` struct embeds `Password` as an
+explicit "unbound" field — no CLI flag by design, config/env only — under
+yaml key `sign`, giving `QUILL_SIGN_PASSWORD`; `attach-chain`'s config embeds
+`options.P12` under yaml key `p12`, giving `QUILL_P12_PASSWORD`). Using the
+wrong one doesn't error — `quill sign` blocks forever on an interactive
+password prompt with no visible cause beyond a buried debug-level log line
+("p12 file requires a password but none provided"), which reads exactly like
+the general TUI-stdin-hang landmine already documented in AGENTS.md.
+
+## 2026-07-12 — Local signing test, no local notarization test
+
+Verified the p12 actually signs (real Developer ID chain via `codesign -dv`,
+correct `spctl` "Unnotarized Developer ID" rejection, genuine Apple
+timestamp) by running `quill sign` on a scratch copy of the dev binary —
+free, local, no Apple submission. Deliberately did NOT locally test
+notarization: GoReleaser's notarize pipe `Skip()`
+(`internal/pipe/notary/macos.go`) has no snapshot-build exemption — it only
+checks an explicit `--skip=notarize` flag or an empty `Notarize.MacOS` config
+— so exporting the now-real secrets for even a local `--snapshot` build would
+submit a genuine request to Apple's live notary API. Left as the first real
+verification at actual v0.2.14 release time (roadmap Now #9), a deliberate
+user-triggered action, rather than something spent on a speculative local
+check.
+
+## 2026-07-12 — Cold-read agent review as the acceptance test for agent docs
+
+Docs that tell an agent how to install the product cannot be reviewed by the
+person who just wrote them — they read as complete because the author supplies
+the missing context from memory. Dispatched a fresh general-purpose subagent
+with no session context, pointed at the repo with only "install harness-deck on
+my machine", read-only, and asked it to report contradictions, guesses, and
+staleness with file:line evidence.
+
+It found things a self-review missed, including two real defects:
+
+1. `hdeck doctor` graded a stopped server as WARN while `finish()` exits 1 only
+   on FAIL — so the exit-0 gate that AGENTS.md/SETUP.md instruct agents to
+   trust as "install is done" **certified installs where the service never
+   started**, the single most likely install failure. Now FAIL.
+2. The two-server landmine (a leftover hand-rolled unit fighting brew services
+   for :7420) was documented in prose only, and doctor could not see it: the
+   surviving server answers `/api/reports`, so the port check went green.
+   Now a real check (`isStaleUnit`/`staleUnitResult`).
+
+It also caught that the fix commits sat past the v0.2.14 tag, so the docs were
+asserting behavior the *shipped* binary did not have — the artifact a stranger
+actually installs, not the working tree.
+
+Worth repeating for any user-facing runbook: the reviewer must not have written
+the thing, and must be told to be adversarial rather than confirmatory.
+
+## 2026-07-16 — Fork-friendliness wave: configurable convention, not configurable everything
+
+A FOSS/forkability audit found the codebase already clean (MIT, zero deps, no
+telemetry, env-gated signing) with exactly one piece of *lock-in* rather than
+*default*: project discovery hardcoded the personal `.docs/ai` handoff
+convention as the scan-root marker, so a forker's `scan_roots` silently
+yielded an empty projects view. The test used to separate the two: a default
+someone can override is fine; a convention they can't opt out of is lock-in.
+
+Shipped as one wave:
+
+- **`project_markers`** (default `[".docs/ai"]`) — any listed path, dir or
+  file, qualifies a scan-root child. Threaded as a required `NewManager` /
+  `SetRoots` parameter, NOT an optional setter: the MCP path builds its own
+  Manager (`tools.go`), and a forgotten setter there would silently split
+  discovery behavior between dashboard and MCP. Blank entries are skipped
+  (stat("") matches every dir — a typo must not go match-all; deliberate
+  match-all is `"."`). Live-reloads with scan_roots. The projects-view doc
+  names (roadmap.md/current-state.md) stay hardcoded — they degrade
+  gracefully when absent, so they're default-shaped, not lock-in.
+- **`$XDG_CONFIG_HOME`** honored when absolute (basedir spec says ignore
+  relative) — deliberately NOT `os.UserConfigDir()`, which would move macOS
+  installs to ~/Library/Application Support and strand existing configs.
+  Existing-file-wins fallback: a config already at legacy ~/.config keeps
+  winning until a file exists at the XDG location, so upgrading the binary
+  can't orphan a pre-XDG install that had XDG_CONFIG_HOME set (Terra review
+  catch). `projects.StatePath()` now delegates to `config.Dir()` so state
+  always follows the config file.
+- **`push_subject`** — the VAPID JWT sub claim was the author's repo URL
+  baked into every fork's push traffic; now config with the old const as
+  fallback (Apple's TLD-validation caveat documented on the field).
+- **doctor discovery-aware**: scan_roots set but 0 projects discovered now
+  warns naming `project_markers` (pure `scanRootsResult` grading fn, same
+  testability pattern as `staleUnitResult`).
+- **CONTRIBUTING.md** + README hostname genericized (real tailnet name was
+  in the public README).
+
+Adversarially reviewed by GPT-5.6 Terra (pi dispatch, xhigh) before commit —
+verdict FIX-FIRST, 5 findings: 1 refuted (claimed a stale 3-arg NewManager
+call; grep + green `go test -race ./...` disproved it — it misread perl-edited
+context lines in the diff), 4 accepted and fixed: the XDG legacy-install
+fallback above, `push_subject` validated at Load (https:// or mailto: only,
+matching the notifications-validation pattern — a bad value otherwise
+surfaces only as silently dead push delivery), blank marker entries stripped
+at Load so doctor's warning prints the *effective* set, and the new XDG tests
+made Windows-safe (t.TempDir instead of /tmp literals). Dispatch note: Terra
+at xhigh needs ~5min for a ~950-line diff review — the first attempt died on
+the default 120s Bash timeout; pass `timeout: 600000`.
+
+## 2026-11-13 — UI modernization keeps the keyboard-first architecture
+
+The overhaul keeps Go stdlib-only, the embedded vanilla frontend, Tokyo Night,
+JetBrains Mono, the report tree, status line, existing views, and storage keys.
+No framework migration or manifest/API changes. A shared `ui.css` layer defines
+readable chrome, consistent controls, spacing and focus treatment; mobile.css
+still comes last. Both themes now use readable secondary text. Reduced-motion
+and forced-colors preferences are respected.
+
+Native links/buttons supplement the Vim workflow. Native Enter/Space/Tab take
+precedence on focused controls; the existing letter shortcuts still work in
+NORMAL mode. A shared modal lifecycle in hd-dom.js owns focus, inert background,
+Escape dismissal and focus restoration for settings/help/search/the drawer.
+The helper loads before consumers without changing the bundle order. IME and
+form controls are exempt from global shortcuts. SSE rerenders preserve focus
+by stable identity, and tree mode now focuses the active link.
+
+Correctness fixes uncovered during the overhaul: rendering and cursor movement
+share inbox sorting; report action shortcuts defer to pending g chords; section
+jumps use the measured sticky-header height and ignore hidden sections; project
+history supplies its parent project when building report URLs; search cancels
+superseded/closed queries and never retries failures in an unbounded loop.
+Mobile uses overflow-x:clip so the body does not break the sticky header.
+
+Chromium browser regressions run in a separate CI job using Python Playwright
+(test-only, pinned in tests/requirements.txt). The shipping application has no
+new dependencies and no build step. Tests build isolated servers with validated
+manifests, temporary config/data, and fresh browser state. Browser testing covers
+real keyboard events, response writes, search failures/races, modal isolation,
+live updates and responsive behavior. Local macOS/Safari testing remains a
+useful follow-up to Linux Chromium verification.
+
+## 2026-11-13 — Dashboard Space chords and Safari dialog launchers
+
+Local PR QA found that native link focus prevented `Space e` from leaving the
+tree, and native button activation consumed `Space s/t`. The owner chose Space
+as the dashboard's NORMAL-mode shortcut prefix, including on focused links and
+buttons; Enter activates those controls. Native Tab/arrows, form controls,
+contenteditable, IME composition, and modal Space behavior retain their existing
+handling. Report-page triage is unchanged. This replaces the earlier dashboard
+Space precedence above without delaying button activation to distinguish chords.
+
+Safari pointer clicks do not reliably focus native buttons. Dialog callers now
+pass their actual pointer launcher explicitly; keyboard calls retain the prior
+focused control. Saved searches resolve the current launcher by its exact query
+when a live update rebuilds the sidebar. If the launcher has been removed or
+hidden, closing restores focus to the current dialog or visible content instead
+of a hidden modal.
+Behavioral regressions cover both cases, including a non-focusing click in
+Chromium and the same suite on WebKit. Browser selection remains test-only.
+
+## 2026-11-13 — Doctor preserves current and legacy Homebrew namespaces
+
+The installed Homebrew service uses `sh.brew.harness-deck`; the old stale-unit
+check recognized only `homebrew.mxcl.*` and suggested removing the active
+service. Preserve both Homebrew namespaces, including other legitimate formula
+names, rather than narrowing the existing exemption to one exact recipe.
+Historical hand-rolled units and non-Homebrew lookalikes remain detectable.
+Setup instructions now require confirming ownership before removal. Regression
+tests cover both namespace generations and both service-file formats.
+
+## 2026-11-13 — Release notary credentials and artifact verification
+
+The v0.2.17 release initially failed Apple authentication. The owner approved
+using an existing active team API key for the three repository notary secrets;
+no new key was created. GoReleaser's `notarize.macos[].notarize.key` accepts a
+file path or base64-encoded `.p8` contents, not raw PEM text. Secret updates use
+stdin, an explicit github.com repository target, and no credential logging.
+
+Release verification checks both downloaded macOS binaries against published
+checksums, the Homebrew formula and accepted Apple ticket CDHashes. A standalone
+Mach-O executable's `spctl` result is not sufficient notarization evidence.
+
+## 2026-11-19 — Enforce the trust boundary in code (request guard + CSP)
+
+A review reproduced two exploitable gaps. (1) No request checked its origin or
+client: a foreign-Origin, rebound-Host, `text/plain` POST approved an approval
+gate, and the same hole could add a notification webhook to exfiltrate every
+future ask. The docs also recommended `"bind": "0.0.0.0"`, which exposed the
+unauthenticated server to every network the laptop joined, contradicting
+"the tailnet is the auth" (2026-05 decisions above). (2) A raw `html` block could
+run script: an inline `onerror` handler fired inside the shadow root, and a
+`</template>` breakout ran a real `<script>` in the dashboard origin. Together
+they let a prompt-injected agent publish a report that approves its own gate.
+
+Decision: keep "no login" and enforce the boundary in `internal/server/guard.go`
+in front of every route: client address must be loopback, this machine, or
+`trusted_networks` (default Tailscale `100.64.0.0/10` + `fd7a:115c:a1e0::/48`);
+`Host` must name this machine (IP literal, localhost, `*.ts.net`, hostname,
+`public_url`, cert SANs, `allowed_hosts`) to defeat DNS rebinding; unsafe
+methods pass stdlib `http.CrossOriginProtection`; bodies are capped at 1 MiB.
+Non-browser clients send no Origin/Sec-Fetch-Site and are unaffected. Answers
+are validated against the report (`manifest.CheckAnswer`) so harnesses can
+trust approval values. Report pages carry a nonce CSP (`script-src
+'nonce-…'; object-src 'none'; base-uri 'none'; form-action 'none'`); renderer
+inline `onclick` handlers moved to listeners. Styles stay unrestricted because
+html blocks depend on them.
+
+Rejected: a bearer token/pairing flow (adds login UX to a local tool; the
+network boundary plus origin checks covers the threat), and escaping
+`</template>` (insufficient alone — handlers still fire in the shadow root).
+Compatibility: a LAN-only (non-Tailscale) phone setup now gets 403 until its
+range is added to `trusted_networks`; the error message and doctor say so.
+Also: `ReadHeaderTimeout` added (no whole-request `ReadTimeout`, which would
+cancel SSE), notify command runs off the request path, go.mod pins `toolchain
+go1.27.4` (v0.2.17 shipped on go1.26.3), and CI/release run govulncheck.

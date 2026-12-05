@@ -135,6 +135,36 @@ One line each; detail in decisions.md + git log.
   (no /opt/homebrew/bin) made `exec.LookPath` fail → "CLI not found". GoReleaser
   + CI green; installed + live-verified — `/api/usage` now returns the opencode
   budget tile on the real dashboard. decisions.md landmine note.
+- **Beads Backlog viewer — Phase 1** _(2026-06-30, branch `feat/beads-backlog-viewer`, unreleased)_
+  — read-only Backlog view over `bd` issues: `internal/beads` adapter (mirrors
+  `usage`) + `Monitor` + `/api/beads` + `/api/beads/{project}/{id}` + a 4th
+  dashboard view (`g b`) with a hand-rolled inline-SVG dependency graph +
+  drill-in, live-refreshed over an SSE `beads` event. Opt-in (`beads.enabled`),
+  discovers `.beads/` repos (independent of `.docs/ai`), stdlib-only. Bead
+  `harness-deck-5ph.1`. Browser-verified across ~23 pilot repos (2 bugs caught +
+  fixed live). decisions.md "Beads Backlog viewer"; spec/plan in
+  `phases/beads-backlog-viewer-{spec,plan}.md`. Phase 2 (actions) = `5ph.2`.
+- **Beads Backlog viewer — Phase 2 (actions)** _(2026-07-02, same branch, unreleased)_
+  — claim/close/create from the UI behind a separate `beads.writable` flag
+  (default false; read-only stays the default). Three `POST /api/beads/...`
+  endpoints (argv equals-form, write mutex for Dolt, status re-check→409,
+  immediate RefreshNow+SSE); detail-panel Claim/Close + `+ new` create form +
+  keys `c`/`x`/`n`, all gated by `HD_BEADS_WRITABLE`. Bead `harness-deck-5ph.2`.
+  Browser-verified create→claim→close + 403-when-read-only. decisions.md "Beads
+  actions"; spec/plan `phases/beads-actions-{spec,plan}.md`.
+
+- **v0.2.17 release** _(2026-11-13)_ — PR #1 terminal UI modernization,
+  dashboard Space chords and Safari launcher focus fixes, plus current
+  Homebrew service recognition in doctor. Go/browser CI pass; both macOS
+  architectures signed and notarized, tap updated, local Homebrew upgrade and
+  doctor verified. Validation: current-state.md; rationale: decisions.md.
+- **v0.2.18 release** _(2026-11-22)_ — PR #2: trust boundary enforced in code
+  (request guard: trusted networks, Host allowlist, cross-origin protection,
+  body cap; answer validation; nonce CSP on report pages), Go 1.27.4 toolchain
+  pin + govulncheck in CI/release, Markdown paren-link + URL-redaction fixes,
+  new screenshots, repo-root tidy, and the `site/` landing page on GitHub
+  Pages. Release notes carry the LAN-only `trusted_networks` upgrade warning.
+  Rationale: decisions.md 2026-11-19.
 
 ## Now (sequenced 2026-06-10 — product review w/ audit)
 
@@ -176,6 +206,88 @@ The 2026-06-10 batch above is fully shipped, and so is the next item:
      phases/saved-searches-spec.md; mockup report `20260616-saved-searches-design`.
      Built Sonnet-impl + Haiku-gate + 2×Sonnet-review; browser-verify caught a
      CSS↔inline-style bug (☆ never showed) that static review missed.
+
+**Batch 2026-07-12 — macOS onboarding fix** (spec/report:
+`phases/macos-onboarding-{spec,report}.md`; code all on main, unreleased):
+
+7. - [x] **hdeck cert + hdeck doctor + brew services + gated notarization**
+     _(done 2026-07-12)_ — fresh-machine install surfaced two confirmed
+     onboarding breaks on the README's headline phone/Tailscale path (ALF
+     silent drop of ad-hoc binaries; MAS-sandboxed `tailscale cert` can't
+     write files). Shipped: SETUP.md hotfix, `hdeck cert`, `hdeck doctor`,
+     GoReleaser `brews[].service` + env-gated `notarize`, docs rewrite.
+8. - [x] **Apple Developer enrollment + notarization secrets** _(done
+     2026-07-12)_ — account was already enrolled. Developer ID Application
+     cert issued via developer.apple.com (browser, Account-Holder-only
+     operation — 2 ASC API keys got 403 trying it headlessly, confirming
+     Apple restricts this regardless of API role). CSR/key/cert/p12 live in
+     `~/.appstoreconnect/` (key + p12 never left this machine; user ran the
+     p12-assembly script themselves per a deny-rule prompt on `Write(**/*.p12)`
+     — see decisions.md). Chain attached + verified via `quill p12
+     attach-chain`/`describe` (anchore/quill v0.7.1, checksum-verified
+     release binary): leaf → Developer ID G2 → Apple Root CA. **Locally
+     verified the p12 actually signs**: `quill sign` on a copy of the dev
+     binary → `codesign -dv` shows a real chain + hardened runtime + genuine
+     Apple timestamp; `spctl` correctly says "rejected, Unnotarized Developer
+     ID" (expected pre-notarization state). All 5 `MACOS_*` secrets uploaded
+     via `gh secret set` (piped from Keychain/openssl, never printed);
+     confirmed present via `gh secret list`. **Not yet done: a real
+     notarization submission** — GoReleaser's notarize pipe has no
+     snapshot-skip (`Skip()` only checks an explicit `--skip=notarize` flag
+     or empty config), so even a local test build with these secrets
+     exported would hit Apple's live notary API; deliberately left for the
+     real v0.2.14 release rather than spent on a speculative local test.
+     ASC key `X3GUKCUJ9F` used for notary auth (confirmed live via the
+     earlier read-probe; not yet proven to have notary-submit rights
+     specifically — first release will confirm).
+9. - [x] **Release v0.2.14 RELEASED + verified 2026-07-12** — tag pushed,
+     GoReleaser green (`gh run view` log: `signing` → `notarizing and waiting`
+     → `notarized` for both darwin binaries, ~17s each, first try, no
+     fallback key needed — X3GUKCUJ9F has notary-submit rights after all).
+     GitHub Release + tap formula (`service do` block, v0.2.14) both live.
+     Installed on mandalore: old hand-pasted LaunchAgent booted out + its
+     plist deleted (superseded by brew services — landmine cleared), `brew
+     upgrade` → 0.2.14, `codesign -dv` on the real installed binary shows
+     Developer ID Application → Developer ID Certification Authority → Apple
+     Root CA with a genuine timestamp matching the CI run. **`brew services
+     start harness-deck` reached the phone URL (10.15.109.208:7420 +
+     `mandalore.tailceb58.ts.net`) with ZERO manual `socketfilterfw`
+     commands** — the actual proof the signing fix works; removed the
+     now-stale ALF entry for the deleted 0.2.13 path. `hdeck doctor` exit 0,
+     10/10 ok. `spctl -t execute` shows "rejected (does not seem to be an
+     app)" for the bare CLI binary — expected/harmless (Gatekeeper's
+     app-launch check doesn't apply to non-bundle binaries; orthogonal to
+     notarization, which the CI log already proved succeeded).
+
+10. - [x] **v0.2.15 RELEASED + verified 2026-07-13** — a cold-read agent
+     review (fresh subagent, no context, "install harness-deck on my machine")
+     found v0.2.14's `doctor` graded a stopped server WARN while `finish()`
+     exits 1 only on FAIL — so the exit-0 gate the setup docs tell agents to
+     trust **certified installs where the service never started**. Fixed: down
+     server = FAIL; leftover hand-rolled unit = FAIL (it fights brew services
+     for :7420 at login and the survivor still answers, so every other check
+     went green — this was live on mandalore); empty `scan_roots` = WARN.
+     Added **AGENTS.md** (canonical harness-neutral entry point; only CLAUDE.md
+     existed, so Codex/OpenCode/Cursor/Copilot found nothing, and README linked
+     a file that would have 404'd) — CLAUDE.md now imports it. Install docs
+     rewritten (stale-unit cleanup, upgrade + no-Homebrew branches, config
+     documented as optional). First release attempt FAILED at GoReleaser's
+     `go test` pre-hook: the stale-unit test asserted macOS `launchctl` text
+     while the fn branched on `runtime.GOOS` — untestable across platforms;
+     OS is now a parameter, both platforms covered, nothing was published by
+     the failed run. Verified on the shipped binary: doctor 12/12 exit 0, exit
+     1 on a never-started install, Developer ID chain intact.
+
+11. - [x] **Fork-friendliness wave** _(2026-07-16, on main, unreleased)_ —
+     FOSS audit follow-through: `project_markers` config (discovery marker was
+     hardcoded `.docs/ai` — the one real fork lock-in; default unchanged, any
+     path dir-or-file, blank entries skipped, live-reloads), `$XDG_CONFIG_HOME`
+     honored (absolute only; StatePath follows config.Dir()), `push_subject`
+     config (VAPID sub was the author's repo URL), doctor warns when scan_roots
+     match zero projects (names project_markers), CONTRIBUTING.md + README
+     hostname scrub. TDD throughout; e2e-verified against a live server
+     (XDG + markers + live-reload + doctor warn); Terra adversarial review.
+     decisions.md "Fork-friendliness wave". **Release as v0.2.16 when ready.**
 
 ## Next
 
@@ -252,6 +364,11 @@ the store-cache / projects / usage test gaps.
   session instead, fall back to CodexBar's cookie path. One authenticated probe
   answers the api-key question. Then flip the flag on. Code + investigation in
   `internal/usage/opencode.go` + decisions.md "opencode usage tile disabled".
+- **ollama-cloud usage provider** _(requested 2026-07-12)_ — the user listed
+  `ollama-cloud` in `usage.providers` on a fresh setup; no such provider
+  exists (`hdeck doctor` now names it instead of silently ignoring it). Would
+  read Ollama Cloud plan usage via `$OLLAMA_API_KEY`; check whether ollama.com
+  exposes a usage/quota endpoint before scheduling.
 
 - ~~**Search filters**~~ — **DONE 2026-06-15** as a JQL-like query language
   (`status = awaiting-review`, `project IN (a,b) AND kind = audit`,
@@ -263,11 +380,10 @@ the store-cache / projects / usage test gaps.
   scheduled: (a) keyboard activation + `Cmd+S`-to-save (v1 is click + ☆-button
   only); (b) inline (non-`prompt`) naming + rename; (c) saved-list UI on report
   pages (the palette save already works there); (d) server-side store for
-  cross-device sync. **Discovered:** `aggregator-tree.js`'s Space-e focus ring
-  targets the first `#tree .tree` — now the SAVED sub-tree when present (was the
-  PINNED sub-tree) rather than the REPORTS tree. Pre-existing cosmetic quirk
-  (j/k still walk `.row.run` only); fix = scope the querySelector to the reports
-  tree. Low priority.
+  cross-device sync. ~~**Discovered:** `aggregator-tree.js`'s Space-e focus ring targeted the first
+  `#tree .tree` (the SAVED sub-tree when present).~~ **FIXED 2026-12-05** — the
+  ring now goes on the lists j/k walk (`.pinned-tree` + new `.reports-tree`),
+  never SAVED; browser test `test_tree_focus_ring_skips_saved_searches`.
 - **lark-plug-hdeck response writing** — re-deferred 2026-06-10. Trigger:
   *catching myself opening the browser just to tap yes/no on an ask.*
   Until then read-only stands.
@@ -277,7 +393,7 @@ the store-cache / projects / usage test gaps.
   Enter. `internal/herdr` adapter + `GET /api/agents` + `POST …/answer` + the
   needs-you view + `config.Agents` opt-in block. decisions.md "herdr mobile
   inbox"; spec/plan in `.docs/ai/phases/herdr-mobile-inbox-{spec,plan}.md`;
-  setup docs in `docs/SETUP.md` §9.
+  setup docs in `docs/SETUP.md` §10.
 - **responses.json evolution** — version field + `Values []string` for
   multi-select answers; pairs with any richer-answer-types work.
 - **Search text-cache + archived exclusion from /api/reports** — only above

@@ -2,46 +2,45 @@
 
 _Loop state only. Shipped-work history → roadmap.md; rationale → decisions.md._
 
-> **Backlog/ready-queue → beads (`bd ready`) as of 2026-06-30 (pilot).** New actionable work is filed in beads, not roadmap Now or this file. `.beads/` is git-excluded (stealth, local-only); decisions/loop-state stay prose. See CLAUDE.md → "Task tracking — beads pilot".
+## 2026-11-24 — v0.2.18 released (trust boundary + public face)
 
-- **herdr mobile inbox COMPLETE + verified 2026-06-29** — on branch
-  **`feat/herdr-mobile-inbox`** (NOT yet on main; user reviews + merges). 11
-  TDD tasks (per-task Opus adversarial review) + a hardening pass + a security
-  fix + live browser-verify. `internal/herdr` adapter (List/Read/Send/resolveBin),
-  `config.Agents` opt-in block, agent-status watcher tick (push + SSE on
-  newly-blocked, focused-suppression, retain debounce), `GET /api/agents`,
-  `POST /api/agents/{key}/answer` (status re-check before send), needs-you view +
-  answer UX (`/agents`, prefill-not-submit), docs (SETUP.md §9, decisions.md ADR,
-  roadmap Later done). **Security:** argv flag-smuggling guard — herdr's parser
-  is non-POSIX (no `--`), so `-`-leading target/text is rejected at the boundary
-  (decisions.md landmine). Browser-verified end-to-end via a fake-herdr instance:
-  card renders, prefill fills-not-submits, Send delivers, `-`-answer→400, 0
-  console errors. `go build`/`go test ./...` green; `go.mod` unchanged. Not released.
-- **v0.2.12 released + verified 2026-06-29** — opencode usage tile DROPPED
-  behind `usage.opencode_enabled` (default false; `opencode stats` sees only
-  local TUI sessions, $0 for cloud/Zen spend). Live `/api/usage` confirmed
-  footer = codex + claude-code only.
-- **v0.2.11 released + installed + live-verified 2026-06-28** — launchd-PATH fix
-  (`e977d7e`). opencode tile's $0 is a separate cloud-blindness issue, not this fix.
+- Branch: `main`, tracking `origin/main`. PR #2 (`security-and-polish`) merged
+  as `78d7b57`; tagged `v0.2.18` on that commit. GoReleaser run green: signed +
+  notarized macOS binaries, 5 assets, tap formula at 0.2.18.
+- Release notes open with an upgrade warning: LAN-only (non-Tailscale) phones
+  now get 403 until their range is in `trusted_networks`; unknown `Host` gets
+  421 (`allowed_hosts`); cross-origin writes refused; answers validated; report
+  CSP. Rationale: decisions.md 2026-11-19.
+- Landing page live at https://taylorfinklea.github.io/harness-deck/ (Pages via
+  `.github/workflows/pages.yml`, source = GitHub Actions). Repo homepage points
+  at it; social preview is `docs/brand/og.png` (verified byte-identical).
+- Portfolio case study (taylor.finklea.dev/work/harness-deck, repo
+  `portfolio-new`) refreshed and merged (PR #3): cover/og images, safety
+  section matches the shipped guard, links the landing page.
+- Local host: Homebrew service runs 0.2.18 on 127.0.0.1:7420.
+  `~/.config/harness-deck/config.json` now sets `scan_roots: ["~/git"]`
+  (default `.docs/ai` marker → 34 projects). `hdeck doctor` exits 0, no
+  warnings.
 
-## Plan
+## Validation
 
-- Empty. herdr mobile inbox 100% done (Tasks 1–11). Pull from Backlog / Later.
+- `go build`, `go test ./...`, gofmt clean on the tagged commit; CI (incl.
+  govulncheck) green on main. Browser suite 30/30 on the PR.
+- Live probes on an isolated server before merge: cross-site answer 403,
+  rebound Host 421, html-block script/onerror blocked, real approve/archive
+  clicks work.
+
+## Next
+
+- Dogfood: register the MCP server (`claude mcp add harness-deck -- hdeck mcp`)
+  so agents publish without shelling out; few reports land today.
+- Phone path on the local host: `bind`, `hdeck cert`, `hdeck vapid` (not yet
+  configured here — the dashboard is loopback-only).
+- Untracked `.beads/` at the repo root: commit or gitignore.
+- Existing broader case left out of scope: if an arbitrary keyboard-focused
+  dynamic control is replaced while a dialog is open, closing falls back to
+  visible content rather than resolving an equivalent replacement.
 
 ## Blockers
 
 - None.
-
-## Open questions
-
-- None.
-
-## Out (human-gated)
-
-- **Review + merge `feat/herdr-mobile-inbox`** (14 commits; build/test green,
-  browser-verified). Then release (v0.2.13) and, to use it: set
-  `agents.enabled: true` in config, ensure push is configured (`hdeck vapid` +
-  TLS for iOS), restart. True end-to-end (real blocked agent → phone push →
-  answer → resume) still needs one human check against a live herdr block —
-  the build was verified via a fake-herdr instance, which can't exercise push
-  to a real device.

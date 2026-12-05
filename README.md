@@ -1,11 +1,12 @@
 <p align="center">
-  <img src="harness-deck.png" alt="harness-deck" width="128" />
+  <img src="docs/brand/hd.png" alt="harness-deck" width="128" />
 </p>
 
 # harness-deck
 
-A unified dashboard for AI coding work across multiple harnesses (Claude Code,
-Pi Mono, OpenCode, …) and across many projects.
+A local dashboard for AI coding work across every harness (Claude Code, Codex,
+OpenCode, Pi, …) and every project on your machine. One Go binary, zero
+dependencies, installs with Homebrew.
 
 Any harness writes a structured **report manifest** (`report.json`); harness-deck
 renders it into a consistent, terminal-styled HTML report and aggregates every
@@ -27,8 +28,9 @@ when the renderer changes:
 ![A rendered harness-deck report](docs/screenshots/report.png)
 
 The projects view auto-discovers every project under your `scan_roots` (e.g.
-`~/git`) and shows each one's `.docs/ai/current-state.md` and `roadmap.md`
-together, alongside any reports published with `kind: "roadmap"`. A "tracked
+`~/git`, matched by configurable `project_markers`) and shows each one's
+`.docs/ai/current-state.md` and `roadmap.md` when present, alongside any
+reports published with `kind: "roadmap"`. A "tracked
 projects" panel lets you uncheck the ones you don't care to follow:
 
 ![The harness-deck projects view](docs/screenshots/projects.png)
@@ -97,50 +99,63 @@ The launch article draft lives in
 ## Install
 
 ```sh
-# Homebrew (macOS / Linux) — installs `harness-deck` and the short alias `hdeck`
-brew install taylorfinklea/tap/harness-deck
-
-# Go 1.26+
-go install github.com/TaylorFinklea/harness-deck/cmd/harness-deck@latest
+brew install taylorfinklea/tap/harness-deck   # installs `harness-deck` + the short `hdeck` alias
+brew services start harness-deck              # run now, and again at login (macOS + Linux)
+hdeck doctor                                  # verify — every failure prints its fix
+hdeck open                                    # open the dashboard
 ```
 
-After `brew tap taylorfinklea/tap`, the bare `brew install harness-deck` also
-works. Or download a prebuilt binary from the
-[releases page](https://github.com/TaylorFinklea/harness-deck/releases).
+On Linux, add `sudo loginctl enable-linger "$USER"` so it keeps running after
+you log out.
 
-**Or let your coding agent install it.** harness-deck ships an agent-oriented
-setup runbook ([`docs/SETUP.md`](docs/SETUP.md)). Point your harness at this
-repo and say *set up harness-deck* — it detects your OS, installs the binary,
-writes the config, and registers a start-on-login service (launchd on macOS,
-systemd on Linux), then verifies the dashboard responds.
+That's it. **No config file is required** — harness-deck runs on defaults
+(`127.0.0.1:7420`, reports in `~/.harness/reports`). macOS binaries are signed
+and notarized, so nothing prompts you and nothing gets silently firewalled.
 
-## Host setup
+### Show your projects in the dashboard
 
-If you are an AI agent asked to "set up harness-deck", follow
-[`docs/SETUP.md`](docs/SETUP.md). It covers OS detection, Homebrew install,
-`~/.config/harness-deck/config.json`, macOS LaunchAgent persistence, Linux
-systemd user-service persistence with `loginctl enable-linger`, verification,
-and optional Tailscale HTTPS / PWA push.
-
-The short local-only setup is:
+The one setting most people want is `scan_roots` — the parent directories to
+discover projects in (it has no default). Any depth-1 child containing a
+project marker shows up in the projects view; the default marker is a
+`.docs/ai/` directory, and `project_markers` overrides it (any listed path,
+directory or file, qualifies — e.g. `[".git"]` to discover every repo):
 
 ```sh
-brew install taylorfinklea/tap/harness-deck
 mkdir -p ~/.config/harness-deck
 cat > ~/.config/harness-deck/config.json <<'JSON'
 {
-  "central_dir": "~/.harness/reports",
   "scan_roots": ["~/git"],
-  "bind": "127.0.0.1",
-  "port": 7420
+  "project_markers": [".docs/ai", ".beads"]
 }
 JSON
-hdeck serve
+brew services restart harness-deck
 ```
 
-Use `scan_roots` for parent directories like `~/git`; harness-deck discovers
-depth-1 children that contain `.docs/ai/`. For repos outside those roots, run
-`hdeck register /path/to/project`.
+For a repo outside those roots: `hdeck register /path/to/project`.
+
+### Other ways to install
+
+```sh
+go install github.com/TaylorFinklea/harness-deck/cmd/harness-deck@latest   # Go 1.26+
+```
+
+Or grab a prebuilt binary from the
+[releases page](https://github.com/TaylorFinklea/harness-deck/releases). After
+`brew tap taylorfinklea/tap`, the bare `brew install harness-deck` also works.
+
+Binaries you build yourself aren't Apple-signed, so on macOS the Application
+Firewall may silently block connections from other devices (your phone). `hdeck
+doctor` detects exactly that and prints the one-line fix. Homebrew and
+release-page binaries are signed and unaffected.
+
+### Or let your coding agent install it
+
+Point any harness (Claude Code, Codex, OpenCode, Cursor, Copilot, …) at this
+repo and say **"install harness-deck"**. The repo ships agent instructions —
+[`AGENTS.md`](AGENTS.md) for the routing and rules, and
+[`docs/SETUP.md`](docs/SETUP.md) as the full runbook — so the agent installs the
+binary, registers the start-on-login service, optionally wires up phone access
+over Tailscale, and verifies with `hdeck doctor` instead of guessing.
 
 ## Build & run
 
@@ -154,6 +169,8 @@ go build ./...               # build from source
 ./harness-deck register /path/to/project   # add a project root to the config
 ./harness-deck contract      # print the embedded report contract (--publishing for the guide)
 ./harness-deck vapid         # generate the VAPID keypair for phone push (one-time)
+./harness-deck cert          # get a Tailscale HTTPS cert + wire it into config
+./harness-deck doctor        # preflight checks — every failure prints its fix
 ./harness-deck version       # print build metadata
 ```
 
@@ -161,26 +178,58 @@ go build ./...               # build from source
 
 harness-deck is also a PWA. Open it on your phone over Tailscale, tap _Add to
 Home Screen_, and it installs as a standalone app. iOS lock-screen push
-notifications work too — the requirements are tailnet reachability and HTTPS:
+notifications work too — the requirements are tailnet reachability and HTTPS.
+Set `"bind": "0.0.0.0"` (or your Tailscale IP) in the config — the server
+still only answers loopback, this machine, and your tailnet (see
+[Security model](#security-model)) — then:
 
-```jsonc
-// ~/.config/harness-deck/config.json
-{
-  "bind": "0.0.0.0",                        // or your Tailscale IP
-  "tls": {
-    "cert": "/Users/me/laptop.tailnet.crt", // tailscale cert <host>
-    "key":  "/Users/me/laptop.tailnet.key"
-  }
-}
+```sh
+hdeck cert        # Tailscale HTTPS cert, written + wired into config.json
+hdeck vapid       # one-time push identity
+brew services restart harness-deck
+hdeck doctor      # verifies TLS, push, and the phone path end to end
 ```
 
-Then `harness-deck vapid` once to generate the push identity, restart the
-server, open the dashboard on your phone, visit the **settings** view, and
-tap _Enable notifications on this browser_. New asks land on the lock screen
-and deep-link straight to the report.
+<p align="center">
+  <img src="docs/screenshots/mobile-approval.png" alt="Approving a rollout from the phone PWA" width="300" />
+</p>
 
-For exact Tailscale cert, `public_url`, service restart, and renewal notes, see
+Open the dashboard on your phone, visit the **settings** view, and tap
+_Enable notifications on this browser_. New asks land on the lock screen and
+deep-link straight to the report.
+
+If the dashboard works on the Mac but times out from the phone, run `hdeck
+doctor` — the macOS Application Firewall silently drops inbound connections
+to unsigned binaries, and doctor prints the exact fix. Details, cert renewal
+(`hdeck cert --renew` in cron), and manual steps for older binaries:
 [`docs/SETUP.md`](docs/SETUP.md#6-optional-tailscale-https-pwa-and-push).
+
+## Security model
+
+harness-deck has no login, so it enforces a network boundary instead. Every
+request passes a guard before any handler runs:
+
+- **Who can connect.** Loopback and this machine always; beyond that only
+  `trusted_networks` (default: the Tailscale ranges `100.64.0.0/10` and
+  `fd7a:115c:a1e0::/48`). `"bind": "0.0.0.0"` reaches your tailnet, not the
+  café Wi-Fi. Add a range such as `"192.168.1.0/24"` to opt a LAN in.
+- **Which Host.** The `Host` header must name this machine (IP literals,
+  `localhost`, `*.ts.net`, the hostname, `public_url`, the TLS cert's names, or
+  `allowed_hosts`). That defeats DNS rebinding: a web page can't point its own
+  domain at `127.0.0.1` and read your reports.
+- **Which origin.** State-changing requests from another origin are refused
+  (Go's `http.CrossOriginProtection`), so a page you visit can't answer an
+  approval or add a webhook. Harness scripts and `curl` are unaffected.
+- **Which answers.** An answer is recorded only if the report offered it: an
+  approval is exactly `approved` or `changes-requested`, a choice is one of its
+  options.
+- **What a report can run.** Report pages carry a Content-Security-Policy
+  whose script nonce only the renderer knows. Raw `html` blocks render
+  styles, layout and SVG, but their `<script>` tags and `on*=` handlers never
+  run, so a report written by a prompt-injected agent can't act as you.
+
+`hdeck doctor` reports the effective boundary and warns if it has been opened
+to everyone.
 
 ## Notification fan-out
 
@@ -191,7 +240,7 @@ or any HTTP webhook (n8n, Zapier, custom). Add destinations from the
 ```jsonc
 // ~/.config/harness-deck/config.json
 {
-  "public_url": "https://scadrial.tailceb58.ts.net:7420",
+  "public_url": "https://your-mac.your-tailnet.ts.net:7420",
   "notifications": [
     {"name": "team-alerts", "type": "slack",   "url": "https://hooks.slack.com/services/…"},
     {"name": "my-server",   "type": "discord", "url": "https://discord.com/api/webhooks/…"},
@@ -207,6 +256,12 @@ Per-destination `projects` is an optional allowlist; omit it to fire for
 every project. Sends are fire-and-forget with a per-attempt log line — no
 retry queue, on the principle that the next still-open ask re-fires
 automatically.
+
+## Contributing
+
+Issues and PRs welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for the build
+commands, the zero-dependency constraint, and notes on forking/self-hosting
+(discovery markers, push subject, releasing your own builds).
 
 ## License
 
