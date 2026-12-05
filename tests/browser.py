@@ -249,6 +249,21 @@ class BrowserTests(unittest.TestCase):
         expect(self.page.locator('.tree-active')).to_have_count(0)
         self.assertFalse(self.page.evaluate('HDTree.isFocused()'))
 
+    def test_tree_focus_ring_skips_saved_searches(self):
+        # Space-e outlines only the lists j/k walk (pinned + reports), never
+        # the SAVED section that renders first in the sidebar.
+        self.page.evaluate("HDSaved.add('Migration', 'Migration')")
+        self.keys('p')
+        expect(self.page.locator('.saved-tree .row')).to_have_count(1)
+        expect(self.page.locator('.pinned-tree .row')).to_have_count(1)
+        self.keys('Space', 'e')
+        expect(self.page.locator('.tree-active')).to_be_focused()
+        expect(self.page.locator('.reports-tree')).to_have_class('tree reports-tree tree-focused')
+        expect(self.page.locator('.pinned-tree')).to_have_class('tree pinned-tree tree-focused')
+        expect(self.page.locator('.saved-tree')).to_have_class('tree saved-tree')
+        self.keys('Space', 'e')
+        expect(self.page.locator('.tree.tree-focused')).to_have_count(0)
+
     def test_space_leader_from_focused_control_does_not_activate_it(self):
         sort = self.page.locator('.sort-toggle')
         sort.focus()

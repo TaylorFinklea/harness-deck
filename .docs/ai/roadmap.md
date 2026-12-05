@@ -380,11 +380,10 @@ the store-cache / projects / usage test gaps.
   scheduled: (a) keyboard activation + `Cmd+S`-to-save (v1 is click + ☆-button
   only); (b) inline (non-`prompt`) naming + rename; (c) saved-list UI on report
   pages (the palette save already works there); (d) server-side store for
-  cross-device sync. **Discovered:** `aggregator-tree.js`'s Space-e focus ring
-  targets the first `#tree .tree` — now the SAVED sub-tree when present (was the
-  PINNED sub-tree) rather than the REPORTS tree. Pre-existing cosmetic quirk
-  (j/k still walk `.row.run` only); fix = scope the querySelector to the reports
-  tree. Low priority.
+  cross-device sync. ~~**Discovered:** `aggregator-tree.js`'s Space-e focus ring targeted the first
+  `#tree .tree` (the SAVED sub-tree when present).~~ **FIXED 2026-12-05** — the
+  ring now goes on the lists j/k walk (`.pinned-tree` + new `.reports-tree`),
+  never SAVED; browser test `test_tree_focus_ring_skips_saved_searches`.
 - **lark-plug-hdeck response writing** — re-deferred 2026-06-10. Trigger:
   *catching myself opening the browser just to tap yes/no on an ask.*
   Until then read-only stands.

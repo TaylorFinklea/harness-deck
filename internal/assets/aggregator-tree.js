@@ -39,10 +39,17 @@
     return section + ':' + decodeURIComponent(m[1]) + '\x00' + decodeURIComponent(m[2]);
   }
 
+  // The lists j/k walk: PINNED and REPORTS. SAVED renders first but holds no
+  // .row.run, so it must not get the focus ring.
+  function navTrees() {
+    return Array.prototype.slice.call(
+      document.querySelectorAll('#tree .pinned-tree, #tree .reports-tree'));
+  }
+
   function paint() {
-    var tree = document.querySelector('#tree .tree');
-    if (!tree) return;
-    tree.classList.toggle('tree-focused', treeFocused);
+    var trees = navTrees();
+    if (!trees.length) return;
+    trees.forEach(function (t) { t.classList.toggle('tree-focused', treeFocused); });
     document.querySelectorAll('#tree .row.tree-active').forEach(function (r) {
       r.classList.remove('tree-active');
     });

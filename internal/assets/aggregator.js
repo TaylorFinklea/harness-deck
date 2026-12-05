@@ -315,7 +315,7 @@
       var bi = (b in nameIdx) ? nameIdx[b] : Infinity;
       return ai !== bi ? ai - bi : a.localeCompare(b);
     });
-    var tree = el('div', { class: 'tree' });
+    var tree = el('div', { class: 'tree reports-tree' });
     if (!projects.length) {
       tree.appendChild(el('div', {
         class: 'empty', style: 'padding:12px 4px;text-align:left', text: 'no reports indexed'
