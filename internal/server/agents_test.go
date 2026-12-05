@@ -19,6 +19,7 @@ type fakeHerdr struct {
 	truncated  bool   // truncated flag returned for the "visible" read
 	readErr    error
 	listErr    error
+	sent       []string // texts passed to Send
 }
 
 func (f *fakeHerdr) List(context.Context) ([]herdr.Agent, error) { return f.agents, f.listErr }
@@ -28,7 +29,10 @@ func (f *fakeHerdr) Read(_ context.Context, _ string, source string) (string, bo
 	}
 	return f.read, f.truncated, f.readErr
 }
-func (f *fakeHerdr) Send(context.Context, string, string) error { return nil }
+func (f *fakeHerdr) Send(_ context.Context, _ string, text string) error {
+	f.sent = append(f.sent, text)
+	return nil
+}
 
 func TestTickAgentsFiresOnNewBlock(t *testing.T) {
 	fh := &fakeHerdr{read: "apply migration?"}
@@ -285,5 +289,76 @@ func TestTickAgentsClearOnUnblock(t *testing.T) {
 	// No additional pushes should fire during unblock.
 	if pushes != 1 {
 		t.Fatalf("pushes = %d after unblock, want 1 (no re-page)", pushes)
+	}
+}
+
+// TestAnswerValidation covers the answer checks that keep a phone answer to a
+// single typed line: control characters (which `herdr pane run` would type
+// into the terminal), blank and oversized answers are refused with 400 and
+// never reach Send; an ordinary answer is delivered unchanged.
+func TestAnswerValidation(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want int
+	}{
+		{"plain", `{"text":"yes, go ahead"}`, 200},
+		{"leading space then dash", `{"text":" -n"}`, 200},
+		{"empty", `{"text":""}`, 400},
+		{"blank", `{"text":"   "}`, 400},
+		{"newline", `{"text":"yes\nrm -rf ~"}`, 400},
+		{"carriage return", `{"text":"yes\r"}`, 400},
+		{"escape sequence", `{"text":"\u001b[A"}`, 400},
+		{"ctrl-c", `{"text":"\u0003"}`, 400},
+		{"too long", `{"text":"` + strings.Repeat("a", maxAnswerBytes+1) + `"}`, 400},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fh := &fakeHerdr{agents: []herdr.Agent{{PaneID: "w1:p1", Status: "blocked"}}}
+			s := &Server{agents: fh}
+			rr := httptest.NewRecorder()
+			req := httptest.NewRequest("POST", "/api/agents/w1:p1/answer", strings.NewReader(tc.body))
+			req.SetPathValue("key", "w1:p1")
+			s.handleAgentAnswer(rr, req)
+			if rr.Code != tc.want {
+				t.Fatalf("status = %d, want %d (body %s)", rr.Code, tc.want, rr.Body.String())
+			}
+			if tc.want != 200 && len(fh.sent) != 0 {
+				t.Fatalf("Send called with %q for a rejected answer", fh.sent)
+			}
+			if tc.want == 200 && len(fh.sent) != 1 {
+				t.Fatalf("Send calls = %d, want 1", len(fh.sent))
+			}
+		})
+	}
+}
+
+// TestTickAgentsBroadcastsWhenCleared verifies that an entry leaving the inbox
+// (here: the agent resumed, past the retain window) emits an "agents" SSE event,
+// so an open needs-you view drops the stale card without waiting for a new block.
+func TestTickAgentsBroadcastsWhenCleared(t *testing.T) {
+	fh := &fakeHerdr{read: "question?"}
+	s := &Server{agents: fh, hub: newHub()}
+	s.testAgentNotifyFn = func() {}
+	ch := s.hub.add()
+
+	fh.agents = []herdr.Agent{{PaneID: "w1:p1", Status: "blocked"}}
+	st := s.tickAgents(context.Background(), agentState{blocked: map[string]BlockedAgent{}, misses: map[string]int{}})
+	<-ch // the "blocked" event from the new block
+
+	fh.agents = []herdr.Agent{{PaneID: "w1:p1", Status: "working"}}
+	for i := 0; i < askRetainTicks; i++ {
+		st = s.tickAgents(context.Background(), st)
+	}
+	if len(st.blocked) != 0 {
+		t.Fatalf("blocked = %d after the retain window, want 0", len(st.blocked))
+	}
+	select {
+	case m := <-ch:
+		if m.event != "agents" || m.data != "cleared" {
+			t.Fatalf("got %s/%s, want agents/cleared", m.event, m.data)
+		}
+	default:
+		t.Fatal("no SSE event when the blocked agent cleared")
 	}
 }

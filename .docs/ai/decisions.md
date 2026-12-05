@@ -1442,3 +1442,22 @@ range is added to `trusted_networks`; the error message and doctor say so.
 Also: `ReadHeaderTimeout` added (no whole-request `ReadTimeout`, which would
 cancel SSE), notify command runs off the request path, go.mod pins `toolchain
 go1.27.4` (v0.2.17 shipped on go1.26.3), and CI/release run govulncheck.
+
+## 2026-12-05 — herdr inbox: answer hardening when merging onto the guarded server
+
+Merging the herdr branch onto v0.2.18 put its endpoints behind the request
+guard (trusted networks, Host check, cross-origin refusal, 1 MiB body cap), so
+no endpoint-specific auth was added. Two gaps remained and were closed:
+
+- **Answers are typed into a terminal.** `herdr pane run` types the text and
+  presses Enter, so a newline would submit extra lines and ESC/Ctrl-C bytes
+  could drive the terminal. The handler now accepts one line only: no control
+  characters, valid UTF-8, at most 4 KB, and (as before) no leading `-`.
+- **A wedged herdr could stall the loop.** Every herdr call from the watcher
+  tick and the answer handler now runs under a 10s timeout.
+
+Also: the `agents` tab is gated like Backlog (`window.HD_AGENTS`), and the
+watcher broadcasts an `agents` SSE when an entry leaves the inbox so an open
+phone view drops the answered card. Push bodies carry visible pane text; they
+are end-to-end encrypted (RFC 8291) but do pass through the browser vendor's
+push service, which is the accepted cost of the feature.

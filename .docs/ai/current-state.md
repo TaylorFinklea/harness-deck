@@ -2,6 +2,20 @@
 
 _Loop state only. Shipped-work history → roadmap.md; rationale → decisions.md._
 
+## 2026-12-05 — herdr mobile inbox merged up to main (PR open)
+
+- Branch `claude/project-thread-tcp1z0` = `feat/herdr-mobile-inbox` + a merge
+  of main (v0.2.18: beads Backlog, request guard, a11y). Both features coexist
+  (config, routes, SSE events, views). herdr setup is now SETUP.md §10.
+- Hardening on top: herdr calls time out after 10s; answers reject control
+  chars/newlines and >4 KB; `agents` tab gated on `window.HD_AGENTS` like
+  Backlog; an `agents` SSE fires when an entry clears; card shows send errors.
+- Verified: `go test ./...` green, fake-herdr browser run (phone viewport):
+  card renders, prefill doesn't submit, `-n` refused with reason, `yes`
+  delivered, card clears; cross-site POST 403, rebound Host 421.
+- Still human-gated: one real blocked-agent → phone push → answer check after
+  merge, then release.
+
 ## 2026-11-24 — v0.2.18 released (trust boundary + public face)
 
 - Branch: `main`, tracking `origin/main`. PR #2 (`security-and-polish`) merged

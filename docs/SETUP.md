@@ -439,7 +439,10 @@ shows each blocked agent's project, label, and captured question. Quick-tap
 buttons (Yes / No / Approve) **prefill** an editable text field — they never
 blind-send. Edit the pre-filled text if needed, then tap **Send**. The server
 re-checks the agent's status before sending; if the agent is no longer blocked
-it returns a "no longer blocked" notice and refreshes the list.
+it returns a "no longer blocked" notice and refreshes the list. Answers are a
+single line: newlines and other control characters, a leading `-`, and anything
+over 4 KB are refused with the reason shown on the card. The `agents` tab only
+appears when the feature is enabled and herdr was found at startup.
 
 ### Verify
 

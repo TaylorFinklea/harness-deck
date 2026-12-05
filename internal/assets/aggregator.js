@@ -16,9 +16,11 @@
   var VIEWS = [
     { id: 'inbox', label: 'inbox' },
     { id: 'projects', label: 'projects' },
-    { id: 'activity', label: 'activity' },
-    { id: 'agents', label: 'agents' }
+    { id: 'activity', label: 'activity' }
   ];
+  // Agents (herdr needs-you) view is opt-in the same way: the shell sets
+  // window.HD_AGENTS when config.agents.enabled and herdr was found.
+  if (window.HD_AGENTS) VIEWS.push({ id: 'agents', label: 'agents' });
   // Backlog view (beads/bd issues) is opt-in: the shell sets window.HD_BEADS
   // from config.beads.enabled, so a disabled deployment shows no extra tab.
   if (window.HD_BEADS) VIEWS.push({ id: 'backlog', label: 'backlog' });
@@ -1082,7 +1084,16 @@
           setTimeout(refreshAgents, 0);
           return;
         }
-        if (!r.ok) { asSendBtn.disabled = false; return; }
+        if (!r.ok) {
+          asSendBtn.disabled = false;
+          // Surface the server's reason (e.g. a rejected answer) as text.
+          return r.text().then(function (msg) {
+            var errNotice = asSendCard.querySelector('.agent-notice');
+            if (errNotice) { errNotice.textContent = 'not sent: ' + (msg || ('HTTP ' + r.status)).trim(); errNotice.style.display = ''; }
+          });
+        }
+        var okNotice = asSendCard.querySelector('.agent-notice');
+        if (okNotice) { okNotice.textContent = 'sent — waiting for the agent to resume…'; okNotice.style.display = ''; }
         setTimeout(refreshAgents, 0);
       }).catch(function () { asSendBtn.disabled = false; });
       return;
@@ -1235,7 +1246,7 @@
   HDKeys.chord('g', 'p', function () { showView('projects'); });
   HDKeys.chord('g', 'a', function () { showView('inbox'); archiveFilter = true; render(); });
   HDKeys.chord('g', 'l', function () { showView('activity'); });
-  HDKeys.chord('g', 'n', function () { showView('agents'); refreshAgents(); });
+  if (window.HD_AGENTS) HDKeys.chord('g', 'n', function () { showView('agents'); refreshAgents(); });
   if (window.HD_BEADS) HDKeys.chord('g', 'b', function () { showView('backlog'); refreshBeads(); });
   HDKeys.chord('g', 'g', function () { window.scrollTo({ top: 0, behavior: 'instant' }); });
 
@@ -1467,7 +1478,7 @@
      don't keep re-triggering the migration. */
   function migrateLegacyURL() {
     // /agents direct path (push notification URL) — switch to the agents view.
-    if (window.location.pathname === '/agents') {
+    if (window.HD_AGENTS && window.location.pathname === '/agents') {
       currentView = 'agents';
     }
     var params = new URLSearchParams(window.location.search);
@@ -1488,7 +1499,7 @@
       params.delete('v');
     }
     else if (v === 'agents') {
-      currentView = 'agents';
+      if (window.HD_AGENTS) currentView = 'agents';
       params.delete('v');
     }
     else if (v === 'inbox') {
@@ -1538,7 +1549,7 @@
     VimNav.addCommand('inbox', function () { archiveFilter = false; render(); showView('inbox'); }, 'go to inbox');
     VimNav.addCommand('projects', function () { showView('projects'); }, 'go to projects');
     VimNav.addCommand('activity', function () { showView('activity'); }, 'go to activity timeline');
-    VimNav.addCommand('agents', function () { showView('agents'); refreshAgents(); }, 'go to needs-you agents view');
+    if (window.HD_AGENTS) VimNav.addCommand('agents', function () { showView('agents'); refreshAgents(); }, 'go to needs-you agents view');
     if (window.HD_BEADS) VimNav.addCommand('backlog', function () { showView('backlog'); refreshBeads(); }, 'go to the beads backlog');
     VimNav.addCommand('archive', function () { showView('inbox'); archiveFilter = !archiveFilter; render(); }, 'toggle archive filter on inbox');
     VimNav.addCommand('settings', function () { openSettingsOverlay(); }, 'open the settings overlay');

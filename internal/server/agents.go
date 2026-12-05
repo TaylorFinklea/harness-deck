@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/TaylorFinklea/harness-deck/internal/herdr"
 	"github.com/TaylorFinklea/harness-deck/internal/push"
@@ -34,6 +36,41 @@ type BlockedAgent struct {
 	herdr.Agent
 	Question string    // captured pane text (trimmed)
 	Since    time.Time // first observed blocked (server clock)
+}
+
+// herdrCallTimeout bounds every herdr CLI call made by the watcher and the
+// answer handler, so a wedged herdr can't stall the tick loop or hold a
+// request open indefinitely.
+const herdrCallTimeout = 10 * time.Second
+
+// maxAnswerBytes caps an answer typed on the phone. Answers are short replies
+// to a prompt; anything larger is a mistake or abuse.
+const maxAnswerBytes = 4096
+
+// validAnswer reports why text can't be delivered into a terminal pane, or ""
+// if it is fine. `herdr pane run` types the text and presses Enter, so control
+// characters (newlines, ESC sequences, Ctrl-C, …) would let one answer submit
+// several lines or drive the terminal; a "-"-leading answer would be parsed
+// as a flag by herdr's non-POSIX argv parser (it has no "--" terminator).
+func validAnswer(text string) string {
+	if strings.TrimSpace(text) == "" {
+		return "text is required"
+	}
+	if len(text) > maxAnswerBytes {
+		return "answer too long"
+	}
+	if !utf8.ValidString(text) {
+		return "answer must be valid UTF-8"
+	}
+	for _, r := range text {
+		if unicode.IsControl(r) {
+			return "answer may not contain control characters or newlines"
+		}
+	}
+	if strings.HasPrefix(text, "-") {
+		return "answer may not begin with '-' (herdr would parse it as a flag)"
+	}
+	return ""
 }
 
 // agentState carries the inter-tick state threaded through tickAgents() calls.
@@ -83,7 +120,9 @@ func agentMergeRetained(prev, cur map[string]BlockedAgent, misses map[string]int
 //
 // tickAgents is deliberately free of time.Sleep so tests can drive it directly,
 // mirroring the tick/watchState pattern in sse.go.
-func (s *Server) tickAgents(ctx context.Context, prev agentState) agentState {
+func (s *Server) tickAgents(parent context.Context, prev agentState) agentState {
+	ctx, cancel := context.WithTimeout(parent, herdrCallTimeout)
+	defer cancel()
 	agents, err := s.agents.List(ctx)
 	if err != nil {
 		// herdr unreachable or down: keep the previous state, don't clear the
@@ -150,6 +189,17 @@ func (s *Server) tickAgents(ctx context.Context, prev agentState) agentState {
 	// Intentionally-excluded (focused) agents are NOT retained.
 	merged, nextMisses := agentMergeRetained(prev.blocked, cur, prev.misses, excluded)
 	s.setAgentSnapshot(agents, merged)
+
+	// Tell open views when an entry leaves the inbox (answered, focused, or
+	// resumed) so a stale card doesn't sit there until the next new block.
+	for key := range prev.blocked {
+		if _, still := merged[key]; !still {
+			if s.hub != nil {
+				s.hub.broadcastEvent("agents", "cleared")
+			}
+			break
+		}
+	}
 	return agentState{blocked: merged, misses: nextMisses}
 }
 
@@ -227,21 +277,16 @@ func (s *Server) handleAgentAnswer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request body: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	if body.Text == "" {
-		http.Error(w, "text is required", http.StatusBadRequest)
-		return
-	}
-	// Reject a flag-like answer up front with a clean 400: herdr's non-POSIX
-	// parser has no "--" terminator, so a "-"-leading answer would be smuggled
-	// in as a CLI flag to `pane run` (herdr.Send guards this too, but a 400 is
-	// clearer than the 500 that guard would surface).
-	if strings.HasPrefix(body.Text, "-") {
-		http.Error(w, "answer may not begin with '-' (herdr would parse it as a flag)", http.StatusBadRequest)
+	// Reject bad answers up front with a clean 400 (herdr.Send also refuses a
+	// flag-like answer, but a 400 is clearer than the 500 it would surface).
+	if msg := validAnswer(body.Text); msg != "" {
+		http.Error(w, msg, http.StatusBadRequest)
 		return
 	}
 
 	// Re-check live status before delivering to avoid sending stale answers.
-	ctx := r.Context()
+	ctx, cancel := context.WithTimeout(r.Context(), herdrCallTimeout)
+	defer cancel()
 	agents, err := s.agents.List(ctx)
 	if err != nil {
 		http.Error(w, "herdr unavailable: "+err.Error(), http.StatusServiceUnavailable)

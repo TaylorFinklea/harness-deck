@@ -342,6 +342,7 @@ func (s *Server) handleShell(w http.ResponseWriter, _ *http.Request) {
 		Addr                                                                string
 		BeadsEnabled                                                        bool
 		BeadsWritable                                                       bool
+		AgentsEnabled                                                       bool
 	}{
 		CSS:           template.CSS(assets.DeckUICSS),
 		HDDomJS:       template.JS(assets.HDDomJSInline),
@@ -356,6 +357,7 @@ func (s *Server) handleShell(w http.ResponseWriter, _ *http.Request) {
 		Addr:          statusAddr(s.cfg),
 		BeadsEnabled:  s.beads != nil,
 		BeadsWritable: s.beads != nil && s.cfg.Beads.Writable,
+		AgentsEnabled: s.agents != nil,
 	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
