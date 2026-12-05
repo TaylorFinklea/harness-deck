@@ -1461,3 +1461,29 @@ watcher broadcasts an `agents` SSE when an entry leaves the inbox so an open
 phone view drops the answered card. Push bodies carry visible pane text; they
 are end-to-end encrypted (RFC 8291) but do pass through the browser vendor's
 push service, which is the accepted cost of the feature.
+
+## 2026-12-05 — One landing page: `site/` at harnessdeck.finklea.dev
+
+Context: two landing pages had drifted. `TaylorFinklea/harnessdeck-site`
+(July 2026, GitHub Pages behind a proxied Cloudflare record) owned
+harnessdeck.finklea.dev but predated `brew services`, `hdeck doctor` and the
+security section. `site/` here (Nov 2026, Pages via Actions) was current but
+lived at taylorfinklea.github.io/harness-deck/.
+
+Decision: `site/` is the only landing page and moves to harnessdeck.finklea.dev
+(OG/canonical URLs updated; the Pages workflow also copies `og.png`/`hd.svg` to
+the root so old harnessdeck-site share cards keep resolving).
+`harnessdeck-site` becomes a redirect stub and is then archived. DNS is
+unchanged: both repos are project Pages on taylorfinklea.github.io, so moving
+the domain is a GitHub Pages setting (remove it from harnessdeck-site, add it
+here), not a Cloudflare change. The old github.io URL redirects automatically
+once the custom domain is set.
+
+Rejected: porting the current content into harnessdeck-site — it would split
+the page from the screenshots and brand assets it reuses from `docs/`, which
+is exactly how the two drifted.
+
+Cloudflare follow-ups (carried over from harnessdeck-site, still open):
+SSL/TLS mode **Full** (not Full (strict): with the proxy on, GitHub serves the
+`*.github.io` cert, which doesn't match the custom hostname) and
+**Always Use HTTPS**.

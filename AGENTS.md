@@ -277,7 +277,10 @@ starting point:
 
 `site/index.html` is the static landing page (hand-written HTML/CSS, no build
 step). `.github/workflows/pages.yml` assembles it with `docs/screenshots/` and
-`docs/brand/` and deploys to GitHub Pages on pushes to `main` that touch them.
+`docs/brand/` and deploys to GitHub Pages on pushes to `main` that touch them,
+served at https://harnessdeck.finklea.dev/ (custom domain set in Settings →
+Pages; DNS is a proxied Cloudflare CNAME). It is the only landing page: the
+old `harnessdeck-site` repo is retired.
 README screenshots come from an isolated demo dataset; keep them in sync with
 UI changes.
 
