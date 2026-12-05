@@ -4,6 +4,11 @@ name: pages
 # README's screenshots and brand assets, which are copied in at build time so
 # they live in one place in the repo. Requires Settings → Pages → Source:
 # "GitHub Actions".
+#
+# Custom domain: harnessdeck.finklea.dev. For Actions-deployed Pages the domain
+# is set in Settings → Pages → Custom domain (site/CNAME records it but GitHub
+# reads the setting, not the file). DNS lives in Cloudflare, proxied: a CNAME
+# `harnessdeck` → taylorfinklea.github.io.
 on:
   push:
     branches: [main]
@@ -37,6 +42,8 @@ jobs:
           cp -R site/. _site/
           cp -R docs/screenshots _site/screenshots
           cp -R docs/brand _site/brand
+          # Old harnessdeck-site URLs (social cards, favicons) lived at the root.
+          cp docs/brand/og.png docs/brand/hd.svg _site/
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

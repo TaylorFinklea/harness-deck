@@ -11,9 +11,12 @@ _Loop state only. Shipped-work history → roadmap.md; rationale → decisions.m
   now get 403 until their range is in `trusted_networks`; unknown `Host` gets
   421 (`allowed_hosts`); cross-origin writes refused; answers validated; report
   CSP. Rationale: decisions.md 2026-11-19.
-- Landing page live at https://taylorfinklea.github.io/harness-deck/ (Pages via
-  `.github/workflows/pages.yml`, source = GitHub Actions). Repo homepage points
-  at it; social preview is `docs/brand/og.png` (verified byte-identical).
+- Landing page: `site/` via `.github/workflows/pages.yml` (source = GitHub
+  Actions), moving to https://harnessdeck.finklea.dev/ (2026-12-05; replaces
+  the retired `harnessdeck-site` repo; decisions.md). Was at
+  taylorfinklea.github.io/harness-deck/, which redirects once the custom domain
+  is set. Repo homepage URL needs
+  updating to the new domain; social preview is `docs/brand/og.png` (verified byte-identical).
 - Portfolio case study (taylor.finklea.dev/work/harness-deck, repo
   `portfolio-new`) refreshed and merged (PR #3): cover/og images, safety
   section matches the shipped guard, links the landing page.

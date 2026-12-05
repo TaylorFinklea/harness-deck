@@ -1358,3 +1358,29 @@ range is added to `trusted_networks`; the error message and doctor say so.
 Also: `ReadHeaderTimeout` added (no whole-request `ReadTimeout`, which would
 cancel SSE), notify command runs off the request path, go.mod pins `toolchain
 go1.27.4` (v0.2.17 shipped on go1.26.3), and CI/release run govulncheck.
+
+## 2026-12-05 — One landing page: `site/` at harnessdeck.finklea.dev
+
+Context: two landing pages had drifted. `TaylorFinklea/harnessdeck-site`
+(July 2026, GitHub Pages behind a proxied Cloudflare record) owned
+harnessdeck.finklea.dev but predated `brew services`, `hdeck doctor` and the
+security section. `site/` here (Nov 2026, Pages via Actions) was current but
+lived at taylorfinklea.github.io/harness-deck/.
+
+Decision: `site/` is the only landing page and moves to harnessdeck.finklea.dev
+(OG/canonical URLs updated; the Pages workflow also copies `og.png`/`hd.svg` to
+the root so old harnessdeck-site share cards keep resolving).
+`harnessdeck-site` becomes a redirect stub and is then archived. DNS is
+unchanged: both repos are project Pages on taylorfinklea.github.io, so moving
+the domain is a GitHub Pages setting (remove it from harnessdeck-site, add it
+here), not a Cloudflare change. The old github.io URL redirects automatically
+once the custom domain is set.
+
+Rejected: porting the current content into harnessdeck-site — it would split
+the page from the screenshots and brand assets it reuses from `docs/`, which
+is exactly how the two drifted.
+
+Cloudflare follow-ups (carried over from harnessdeck-site, still open):
+SSL/TLS mode **Full** (not Full (strict): with the proxy on, GitHub serves the
+`*.github.io` cert, which doesn't match the custom hostname) and
+**Always Use HTTPS**.
