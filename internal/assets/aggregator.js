@@ -42,6 +42,12 @@
   // Quick-tap prefill tokens for the answer control. Buttons prefill only —
   // they never auto-submit, so the user always edits/confirms before send.
   var AGENT_PREFILLS = ['yes', 'no', 'approve'];
+  // In-progress answers, keyed by pane + block episode (Since), so a live
+  // re-render (another agent blocking, a report change) doesn't wipe what the
+  // user is typing, and a new question never inherits an old draft.
+  var agentDrafts = {};
+  var agentFocusDraft = null; // draft id of the focused answer input, if any
+  function agentDraftId(el) { return el.dataset.key + '|' + (el.dataset.since || ''); }
   var beadsData = { repos: [], available: false }; // Backlog view data (/api/beads)
   var currentView = 'inbox';
   var trackedOpen = false;     // is the "tracked projects" panel expanded?
@@ -782,6 +788,23 @@
     return nodes;
   }
 
+  /* Track answer drafts + focus so re-renders can restore them. */
+  document.addEventListener('input', function (e) {
+    var t = e.target;
+    if (t && t.classList && t.classList.contains('agent-answer-input')) agentDrafts[agentDraftId(t)] = t.value;
+  });
+  document.addEventListener('focusin', function (e) {
+    var t = e.target;
+    agentFocusDraft = (t && t.classList && t.classList.contains('agent-answer-input')) ? agentDraftId(t) : null;
+  });
+  document.addEventListener('focusout', function (e) {
+    var t = e.target;
+    // A re-render detaches the focused input; keep the id so it is restored.
+    if (t && t.classList && t.classList.contains('agent-answer-input') && t.isConnected && !e.relatedTarget) {
+      setTimeout(function () { if (t.isConnected && document.activeElement !== t) agentFocusDraft = null; }, 0);
+    }
+  });
+
   /* refreshAgents fetches the live agent snapshot and re-renders the agents
      view when it is active. Called on the SSE 'agents' event, when the user
      switches to the agents tab, and once at init when the path is /agents.
@@ -827,8 +850,19 @@
         type: 'text',
         class: 'agent-answer-input',
         placeholder: 'type answer…',
-        data: { key: key }
+        data: { key: key, since: b.Since || '' }
       });
+      var draftId = agentDraftId(qInput);
+      if (agentDrafts[draftId]) qInput.value = agentDrafts[draftId];
+      if (agentFocusDraft === draftId) {
+        // Restore focus once the rebuilt view is in the document.
+        setTimeout(function () {
+          if (!qInput.isConnected) return;
+          qInput.focus();
+          var n = qInput.value.length;
+          qInput.setSelectionRange(n, n);
+        }, 0);
+      }
       var qBtns = AGENT_PREFILLS.map(function (ans) {
         return el('button', {
           type: 'button',
@@ -1058,7 +1092,10 @@
       var apfCard = apfBtn.closest('.agent-card');
       if (apfCard) {
         var apfInput = apfCard.querySelector('.agent-answer-input');
-        if (apfInput) apfInput.value = apfBtn.dataset.answer;
+        if (apfInput) {
+          apfInput.value = apfBtn.dataset.answer;
+          agentDrafts[agentDraftId(apfInput)] = apfInput.value;
+        }
       }
       return;
     }
@@ -1092,6 +1129,7 @@
             if (errNotice) { errNotice.textContent = 'not sent: ' + (msg || ('HTTP ' + r.status)).trim(); errNotice.style.display = ''; }
           });
         }
+        if (asSendInput) delete agentDrafts[agentDraftId(asSendInput)];
         var okNotice = asSendCard.querySelector('.agent-notice');
         if (okNotice) { okNotice.textContent = 'sent — waiting for the agent to resume…'; okNotice.style.display = ''; }
         setTimeout(refreshAgents, 0);

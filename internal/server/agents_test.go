@@ -362,3 +362,83 @@ func TestTickAgentsBroadcastsWhenCleared(t *testing.T) {
 		t.Fatal("no SSE event when the blocked agent cleared")
 	}
 }
+
+// fakeHerdr's Read returns f.read; these tests change it between ticks to
+// model the agent reaching a new prompt.
+
+// TestTickAgentsAnsweredThenNewPrompt: after an answer, the next block on the
+// same pane is a new episode — its question is re-read and it is paged again,
+// even if it arrives inside the retain window.
+func TestTickAgentsAnsweredThenNewPrompt(t *testing.T) {
+	fh := &fakeHerdr{read: "first question?"}
+	s := &Server{agents: fh}
+	pages := 0
+	s.testAgentNotifyFn = func() { pages++ }
+	st := agentState{blocked: map[string]BlockedAgent{}, misses: map[string]int{}}
+
+	fh.agents = []herdr.Agent{{PaneID: "w1:p1", Status: "blocked"}}
+	st = s.tickAgents(context.Background(), st)
+	s.markAnswered("w1:p1")
+
+	fh.agents = []herdr.Agent{{PaneID: "w1:p1", Status: "working"}}
+	st = s.tickAgents(context.Background(), st)
+	if len(st.blocked) != 0 {
+		t.Fatalf("answered agent still in inbox: %+v", st.blocked)
+	}
+
+	fh.read = "second question?"
+	fh.agents = []herdr.Agent{{PaneID: "w1:p1", Status: "blocked"}}
+	st = s.tickAgents(context.Background(), st)
+	if got := st.blocked["w1:p1"].Question; got != "second question?" {
+		t.Fatalf("Question = %q, want the new prompt", got)
+	}
+	if pages != 2 {
+		t.Fatalf("pages = %d, want 2 (one per block episode)", pages)
+	}
+}
+
+// TestTickAgentsAnsweredStatusLag: herdr may still report the pane blocked
+// right after the answer lands. That must not re-page or show the old card.
+func TestTickAgentsAnsweredStatusLag(t *testing.T) {
+	fh := &fakeHerdr{read: "question?"}
+	s := &Server{agents: fh}
+	pages := 0
+	s.testAgentNotifyFn = func() { pages++ }
+	st := agentState{blocked: map[string]BlockedAgent{}, misses: map[string]int{}}
+
+	fh.agents = []herdr.Agent{{PaneID: "w1:p1", Status: "blocked"}}
+	st = s.tickAgents(context.Background(), st)
+	s.markAnswered("w1:p1")
+
+	st = s.tickAgents(context.Background(), st) // still "blocked" (lag)
+	if pages != 1 {
+		t.Fatalf("pages = %d, want 1 (no re-page during status lag)", pages)
+	}
+	if len(st.blocked) != 0 {
+		t.Fatalf("answered card still shown during lag: %+v", st.blocked)
+	}
+
+	fh.agents = []herdr.Agent{{PaneID: "w1:p1", Status: "working"}}
+	st = s.tickAgents(context.Background(), st)
+	if len(st.answered) != 0 || len(st.blocked) != 0 {
+		t.Fatalf("state not settled: answered=%v blocked=%v", st.answered, st.blocked)
+	}
+}
+
+// TestTickAgentsPublishesBeforeNotify: the snapshot a browser fetches on the
+// SSE event must already contain the newly-blocked agent.
+func TestTickAgentsPublishesBeforeNotify(t *testing.T) {
+	fh := &fakeHerdr{read: "q?"}
+	s := &Server{agents: fh}
+	seen := false
+	s.testAgentNotifyFn = func() {
+		s.agentsSnap.mu.RLock()
+		_, seen = s.agentsSnap.blocked["w1:p2"]
+		s.agentsSnap.mu.RUnlock()
+	}
+	fh.agents = []herdr.Agent{{PaneID: "w1:p1", Status: "blocked"}, {PaneID: "w1:p2", Status: "blocked"}}
+	s.tickAgents(context.Background(), agentState{blocked: map[string]BlockedAgent{}, misses: map[string]int{}})
+	if !seen {
+		t.Fatal("notify fired before the snapshot held every newly-blocked agent")
+	}
+}

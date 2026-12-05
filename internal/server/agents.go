@@ -21,6 +21,29 @@ type agentSnapshot struct {
 	mu      sync.RWMutex
 	agents  []herdr.Agent
 	blocked map[string]BlockedAgent
+	// answered holds pane keys answered since the last tick. The watcher
+	// forgets those entries, so the agent's next block is a new episode (fresh
+	// question, fresh push) rather than a reuse of the retained old one.
+	answered map[string]bool
+}
+
+// markAnswered records that key's current block was answered.
+func (s *Server) markAnswered(key string) {
+	s.agentsSnap.mu.Lock()
+	if s.agentsSnap.answered == nil {
+		s.agentsSnap.answered = map[string]bool{}
+	}
+	s.agentsSnap.answered[key] = true
+	s.agentsSnap.mu.Unlock()
+}
+
+// takeAnswered returns and clears the answered set.
+func (s *Server) takeAnswered() map[string]bool {
+	s.agentsSnap.mu.Lock()
+	a := s.agentsSnap.answered
+	s.agentsSnap.answered = nil
+	s.agentsSnap.mu.Unlock()
+	return a
 }
 
 // herdrClient is the interface the agent watcher uses to interact with herdr.
@@ -80,6 +103,9 @@ func validAnswer(text string) string {
 type agentState struct {
 	blocked map[string]BlockedAgent // pane_id → blocked agent
 	misses  map[string]int          // pane_id → consecutive ticks absent from blocked set
+	// answered: pane_id → ticks since its answer while still reported
+	// blocked (see the answered-block handling in tickAgents).
+	answered map[string]int
 }
 
 // agentMergeRetained is the agent-channel sibling of mergeRetainedAsks.
@@ -131,20 +157,81 @@ func (s *Server) tickAgents(parent context.Context, prev agentState) agentState 
 		return prev
 	}
 
+	// Answered blocks. herdr may keep reporting the pane as blocked for a tick
+	// or two after the answer lands, so an answered pane is held out of the
+	// inbox (no card, no page) until it is seen not blocked, then dropped from
+	// the baseline: its old question is stale, and the next block is a new
+	// episode that is read and paged afresh. A pane still blocked after
+	// askRetainTicks is treated as a new prompt.
+	origBlocked := prev.blocked
+	pending := map[string]int{}
+	for k, n := range prev.answered {
+		pending[k] = n
+	}
+	for k := range s.takeAnswered() {
+		pending[k] = 0
+	}
+	blockedNow := map[string]bool{}
+	for _, a := range agents {
+		if a.Blocked() {
+			blockedNow[a.Key()] = true
+		}
+	}
+	held := map[string]bool{}  // answered, still reported blocked: hide for now
+	stale := map[string]bool{} // answered entries to forget from the baseline
+	for k, n := range pending {
+		switch {
+		case !blockedNow[k]:
+			stale[k] = true
+			delete(pending, k)
+		case n+1 >= askRetainTicks:
+			stale[k] = true
+			delete(pending, k)
+		default:
+			held[k] = true
+			stale[k] = true
+			pending[k] = n + 1
+		}
+	}
+	if len(stale) > 0 {
+		pb := make(map[string]BlockedAgent, len(prev.blocked))
+		pm := make(map[string]int, len(prev.misses))
+		for k, v := range prev.blocked {
+			if !stale[k] {
+				pb[k] = v
+			}
+		}
+		for k, v := range prev.misses {
+			if !stale[k] {
+				pm[k] = v
+			}
+		}
+		prev.blocked, prev.misses = pb, pm
+	}
+
 	// Build the new blocked set: blocked AND not focused (focused = user is
 	// already at the terminal, no notification needed).
 	cur := map[string]BlockedAgent{}
 	for _, a := range agents {
-		if a.Blocked() && !a.Focused {
+		if a.Blocked() && !a.Focused && !held[a.Key()] {
 			cur[a.Key()] = BlockedAgent{Agent: a}
 		}
 	}
 
-	// Detect newly-blocked agents (in cur but NOT in prev.blocked) and fire
-	// push. Agents that are still blocked carry their existing Question and Since.
+	// Detect newly-blocked agents (in cur but NOT in prev.blocked). They are
+	// paged only after the snapshot is published below, so a browser that
+	// fetches on the SSE event always sees the new entries.
+	var newlyBlocked []BlockedAgent
 	for key, b := range cur {
 		if existing, existed := prev.blocked[key]; existed {
 			// Still blocked: preserve the captured question and initial timestamp.
+			if prev.misses[key] > 0 {
+				// Back after a short absence (retained, not paged again): the
+				// prompt may have changed, so refresh the captured question.
+				if text, _, err := s.agents.Read(ctx, key, "visible"); err == nil && text != "" {
+					existing.Question = text
+				}
+			}
 			cur[key] = existing
 		} else {
 			// Newly blocked: read the pane to capture the question.
@@ -169,7 +256,7 @@ func (s *Server) tickAgents(parent context.Context, prev agentState) agentState 
 			}
 			b.Since = time.Now()
 			cur[key] = b
-			s.notifyBlockedAgent(b)
+			newlyBlocked = append(newlyBlocked, b)
 		}
 	}
 
@@ -183,16 +270,22 @@ func (s *Server) tickAgents(parent context.Context, prev agentState) agentState 
 			excluded[a.Key()] = true
 		}
 	}
+	for k := range held {
+		excluded[k] = true
+	}
 
 	// Debounce clearing: carry forward recently-vanished blocked agents up to
 	// askRetainTicks ticks so a 1-tick status flicker doesn't drop + re-page.
 	// Intentionally-excluded (focused) agents are NOT retained.
 	merged, nextMisses := agentMergeRetained(prev.blocked, cur, prev.misses, excluded)
 	s.setAgentSnapshot(agents, merged)
+	for _, b := range newlyBlocked {
+		s.notifyBlockedAgent(b)
+	}
 
 	// Tell open views when an entry leaves the inbox (answered, focused, or
 	// resumed) so a stale card doesn't sit there until the next new block.
-	for key := range prev.blocked {
+	for key := range origBlocked {
 		if _, still := merged[key]; !still {
 			if s.hub != nil {
 				s.hub.broadcastEvent("agents", "cleared")
@@ -200,7 +293,7 @@ func (s *Server) tickAgents(parent context.Context, prev agentState) agentState 
 			break
 		}
 	}
-	return agentState{blocked: merged, misses: nextMisses}
+	return agentState{blocked: merged, misses: nextMisses, answered: pending}
 }
 
 // watchAgents polls herdr on an interval, calling tickAgents each tick to
@@ -311,6 +404,7 @@ func (s *Server) handleAgentAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.markAnswered(key)
 	if s.hub != nil {
 		s.hub.broadcastEvent("agents", "answered")
 	}
