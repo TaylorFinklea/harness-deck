@@ -22,6 +22,7 @@ import (
 	"github.com/TaylorFinklea/harness-deck/internal/assets"
 	"github.com/TaylorFinklea/harness-deck/internal/beads"
 	"github.com/TaylorFinklea/harness-deck/internal/config"
+	"github.com/TaylorFinklea/harness-deck/internal/herdr"
 	"github.com/TaylorFinklea/harness-deck/internal/manifest"
 	"github.com/TaylorFinklea/harness-deck/internal/notify"
 	"github.com/TaylorFinklea/harness-deck/internal/projects"
@@ -76,10 +77,26 @@ type Server struct {
 	// reads from the watcher and writes from /api/notifications/* CRUD.
 	notifMu sync.RWMutex
 
+	// agents is the herdr client used by the agent-status watcher. nil when the
+	// feature is disabled (config.Agents.Enabled == false) or herdr is absent.
+	agents herdrClient
+	// agentsSnap is the latest agent snapshot served by GET /api/agents.
+	// setAgentSnapshot writes it; handleAgents reads it.
+	agentsSnap agentSnapshot
+
 	// testNotifyFn, when non-nil, is called once per new-ask notification
 	// instead of (in addition to) the real push/fanout path. Tests use this
 	// seam to count notification fires without needing real VAPID keys.
 	testNotifyFn func()
+
+	// testAgentNotifyFn, when non-nil, is called once per newly-blocked agent
+	// notification. Tests use this seam to count fires without real VAPID keys.
+	testAgentNotifyFn func()
+
+	// testAgentPushFn, when non-nil, is called with the push.Payload instead of
+	// (not in addition to) the real deliverPush path. Tests use this seam to
+	// assert on payload fields without needing real VAPID keys or subscriptions.
+	testAgentPushFn func(push.Payload)
 
 	// testDigestCountFn, when non-nil, is called each time currentAskDigests
 	// is actually invoked. Tests use this seam to verify signature-gated
@@ -130,6 +147,16 @@ func New(cfg config.Config) (*Server, error) {
 		OpenCodeEnabled: cfg.Usage.OpenCodeEnabled,
 	}), time.Duration(cfg.Usage.RefreshSec)*time.Second)
 
+	// Herdr mobile-inbox (opt-in). The feature stays dark when Agents.Enabled
+	// is false or herdr is not installed — nothing shells out to herdr otherwise.
+	if cfg.Agents.Enabled {
+		if hc, ok := herdr.New(); ok {
+			s.agents = hc
+		} else {
+			log.Print("harness-deck: agents enabled but herdr not found — feature dark")
+		}
+	}
+
 	// Beads Backlog view (read-only). Opt-in and dark unless bd is installed.
 	if cfg.Beads.Enabled {
 		if bc, ok := beads.New(); ok {
@@ -147,6 +174,7 @@ func New(cfg config.Config) (*Server, error) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.handleShell)
+	mux.HandleFunc("GET /agents", s.handleShell) // push notification URL → agents view
 	mux.HandleFunc("GET /api/reports", s.handleReports)
 	mux.HandleFunc("GET /api/projects", s.handleProjects)
 	mux.HandleFunc("POST /api/projects/toggle", s.handleProjectToggle)
@@ -163,6 +191,8 @@ func New(cfg config.Config) (*Server, error) {
 	mux.HandleFunc("GET /api/search", s.handleSearch)
 	mux.HandleFunc("GET /api/search/schema", s.handleSearchSchema)
 	mux.HandleFunc("GET /api/usage", s.handleUsage)
+	mux.HandleFunc("GET /api/agents", s.handleAgents)
+	mux.HandleFunc("POST /api/agents/{key}/answer", s.handleAgentAnswer)
 	mux.HandleFunc("GET /api/beads", s.handleBeads)
 	mux.HandleFunc("GET /api/beads/{project}/{id}", s.handleBeadsIssue)
 	mux.HandleFunc("POST /api/beads/{project}/{id}/claim", s.handleBeadsClaim)
@@ -237,6 +267,13 @@ func (s *Server) Serve() error {
 	s.usage.Start(context.Background())
 	s.beadsMonitor.Start(context.Background()) // nil-safe
 	go s.watch(pollInterval)
+	if s.agents != nil {
+		agentInterval := time.Duration(s.cfg.Agents.RefreshSec) * time.Second
+		if agentInterval <= 0 {
+			agentInterval = pollInterval
+		}
+		go s.watchAgents(agentInterval)
+	}
 	addr := fmt.Sprintf("%s:%d", s.cfg.Bind, s.cfg.Port)
 	if s.cfg.TLS.Enabled() {
 		// Expand ~ in cert/key paths so config files can use the standard
@@ -305,6 +342,7 @@ func (s *Server) handleShell(w http.ResponseWriter, _ *http.Request) {
 		Addr                                                                string
 		BeadsEnabled                                                        bool
 		BeadsWritable                                                       bool
+		AgentsEnabled                                                       bool
 	}{
 		CSS:           template.CSS(assets.DeckUICSS),
 		HDDomJS:       template.JS(assets.HDDomJSInline),
@@ -319,6 +357,7 @@ func (s *Server) handleShell(w http.ResponseWriter, _ *http.Request) {
 		Addr:          statusAddr(s.cfg),
 		BeadsEnabled:  s.beads != nil,
 		BeadsWritable: s.beads != nil && s.cfg.Beads.Writable,
+		AgentsEnabled: s.agents != nil,
 	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
