@@ -1077,6 +1077,90 @@ whether the opencode-go api key can read account balance/usage headlessly, or
 whether that endpoint requires the web session (CodexBar's path). One
 authenticated probe with the stored key would answer it — deferred.
 
+## 2026-06-29 — herdr mobile inbox: design decisions + implementation findings
+
+The "herdr ↔ harness-deck active integration" parking-lot item shipped as a
+full feature. Four brainstorm decisions locked before implementation:
+
+1. **Mobile-first remote-unblock loop, not a fleet board.** The product is
+   *reach* — paging the user when an agent needs them and letting them answer
+   from the phone. A desktop fleet board was explicitly rejected (the user
+   already has herdr at the desk). This scoped the feature to: detect block →
+   push → phone answers → agent resumes.
+
+2. **Answer UX = quick buttons that prefill, not auto-send.** Prefill buttons
+   (Yes / No / Approve) fill an editable text field; the user edits and
+   confirms before Send. Blind auto-send was rejected because different agents
+   expect different formats (a numbered-menu `1` vs a `y` vs a full sentence).
+   One literal-text-plus-Enter delivery path (`herdr pane run`) covers
+   everything; keystroke fidelity risk is handled by human review of the
+   prefilled value.
+
+3. **Dedicated live agent channel, not the report/ask pipeline.** Blocked-agent
+   state is live and ephemeral (a 2s tick diff). Synthesizing `report.json`s
+   per block would push durable-store semantics onto inherently transient state.
+   The feature uses its own `GET /api/agents` endpoint + `agents` SSE event
+   name + push trigger, completely separate from the report watcher.
+
+4. **Data source = herdr CLI adapter, stdlib-only.** Shell out to
+   `herdr … --json`; direct Unix-socket access is a future option. Same
+   zero-dependency rule as the rest of the repo; the herdr CLI is the stable,
+   version-tolerant surface.
+
+**Verified read-fidelity finding (pre-build, 2026-06-28):** `herdr agent read
+<target> --source visible` returns `result.read.text` containing the rendered
+pane including the prompt region (box chrome `│` + input indicator `❯`). A
+`truncated` boolean flags scroll-off so callers can fall back to
+`--source recent` or a larger `--lines N`. This confirmed the mechanism before
+writing a line of code — the open-question in the spec was resolved by a live
+probe against a real (idle) claude agent.
+
+**Send argv verified (2026-06-29):** `herdr pane run <pane_id> <text>` delivers
+text + Enter (the answer-submit path). `herdr agent send <target> <text>` writes
+raw keys without Enter (not used in v1). There is no `--` separator between the
+pane id and the text.
+
+**launchd-PATH pattern reused from opencode.** `resolveBin()` in
+`internal/herdr/herdr.go` mirrors `opencodeBin()` in
+`internal/usage/opencode.go`: `exec.LookPath` first, then probe
+`/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`. The lesson from the
+v0.2.10 opencode regression (bare LookPath fails under launchd's minimal PATH)
+applies to every CLI-shelling feature — centralized into a named helper so
+future CLI adapters don't repeat the pattern from scratch.
+
+**Opt-in gate (`config.Agents.Enabled`):** nothing shells out to herdr unless
+the user explicitly sets `agents.enabled = true`. Default false; graceful
+degradation (herdr unreachable → empty list, no surfaced error) consistent with
+usage providers.
+
+**Post-build hardening + security (2026-06-29).** After the 11-task build (all
+green, per-task adversarial review + completeness critic), a hardening pass
+closed the critic's low-severity findings: a failed/empty `agent read` now sets
+a placeholder question and logs (instead of paging with an empty body) and
+honors the spec's `truncated`→`recent` retry; a blocked agent that becomes
+*focused* clears the inbox immediately (not after the `askRetainTicks` debounce);
+and coverage was added for the herdr-error and clear-on-unblock paths.
+
+**Landmine — herdr's CLI parser is non-POSIX (no `--`).** An automated security
+review flagged argv flag-smuggling in `herdr.Send` (`pane run <pane> <text>`).
+The suggested generic fix — insert a `--` separator — was **verified to BREAK
+herdr** (`agent read --source visible -- w1:p1` fails; `-- -n` yields
+`unknown option: visible`). herdr treats any `-`-leading token as a flag even
+after positionals and honors no `--` terminator. So the mitigation is
+**boundary rejection**, not `--`: `herdr.Send` refuses a `-`-leading target/text
+before exec, and `handleAgentAnswer` returns 400 for a `-`-leading answer.
+Exploitability is low (local single-user tool; `target` is already validated
+against the live blocked list; `text` is the user's own input), but the guard
+also fixes a real functional bug — a legitimate `-1`/`--force` answer would
+otherwise be mis-parsed. Any future herdr-arg code must reject flag-like values
+rather than rely on `--`.
+
+**Browser-verified end-to-end (2026-06-29).** Drove an isolated instance whose
+`herdr` was a fake binary returning one blocked agent (no live-fleet
+disruption, full real-adapter path). Confirmed: the needs-you view renders the
+card with the captured question; prefill buttons fill the field without
+submitting; Send delivers `pane run <pane> <text>` to herdr; the security guard
+rejects a `-`-leading answer with 400 (never reaching herdr); 0 console errors.
 ## 2026-07-12 — macOS onboarding: root causes confirmed by experiment, not lore
 
 Fresh-machine install (mandalore) broke the README's headline phone/Tailscale
@@ -1358,6 +1442,25 @@ range is added to `trusted_networks`; the error message and doctor say so.
 Also: `ReadHeaderTimeout` added (no whole-request `ReadTimeout`, which would
 cancel SSE), notify command runs off the request path, go.mod pins `toolchain
 go1.27.4` (v0.2.17 shipped on go1.26.3), and CI/release run govulncheck.
+
+## 2026-12-05 — herdr inbox: answer hardening when merging onto the guarded server
+
+Merging the herdr branch onto v0.2.18 put its endpoints behind the request
+guard (trusted networks, Host check, cross-origin refusal, 1 MiB body cap), so
+no endpoint-specific auth was added. Two gaps remained and were closed:
+
+- **Answers are typed into a terminal.** `herdr pane run` types the text and
+  presses Enter, so a newline would submit extra lines and ESC/Ctrl-C bytes
+  could drive the terminal. The handler now accepts one line only: no control
+  characters, valid UTF-8, at most 4 KB, and (as before) no leading `-`.
+- **A wedged herdr could stall the loop.** Every herdr call from the watcher
+  tick and the answer handler now runs under a 10s timeout.
+
+Also: the `agents` tab is gated like Backlog (`window.HD_AGENTS`), and the
+watcher broadcasts an `agents` SSE when an entry leaves the inbox so an open
+phone view drops the answered card. Push bodies carry visible pane text; they
+are end-to-end encrypted (RFC 8291) but do pass through the browser vendor's
+push service, which is the accepted cost of the feature.
 
 ## 2026-12-05 — One landing page: `site/` at harnessdeck.finklea.dev
 

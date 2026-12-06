@@ -197,6 +197,12 @@ starting point:
 - **`usage`** — opt-in footer usage monitors. `Build`'s switch is the list of
   valid provider ids; `UnknownProviders` (pinned to it by test) is what lets
   `doctor` name a typo instead of silently ignoring it.
+- **`herdr`** — opt-in adapter over the herdr CLI (`herdr … --json`) for the
+  mobile inbox: List/Read/Send plus `resolveBin` (launchd-PATH fallbacks).
+  herdr's argv parser has no `--` terminator, so `Send` refuses `-`-leading
+  values; the server's answer handler also rejects control characters and
+  answers over 4 KB. Wired in `server/agents.go` (watcher tick, `GET
+  /api/agents`, `POST /api/agents/{key}/answer`, `/agents` shell route).
 - **`push`** — Web Push delivery, stdlib-only: VAPID (RFC 8292) keypair gen
   + JWT signing, RFC 8291 `aes128gcm` payload encryption (HKDF + AES-GCM),
   HTTP POST to subscription endpoints, plus a JSON-backed subscription store.
