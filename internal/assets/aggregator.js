@@ -48,6 +48,18 @@
   var agentDrafts = {};
   var agentFocusDraft = null; // draft id of the focused answer input, if any
   function agentDraftId(el) { return el.dataset.key + '|' + (el.dataset.since || ''); }
+  // Answer ids, keyed like drafts. One id per answer attempt, kept across
+  // retries so the server can tell a retry from a new answer and never types
+  // the same answer twice (see answerLedger in internal/server).
+  var agentAnswerIds = {};
+  // Last delivery notice per card, so a live re-render doesn't hide it.
+  // { text, unconfirmed } where unconfirmed offers "send again anyway".
+  var agentNotices = {};
+  function newAnswerId() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    // randomUUID needs a secure context; plain-HTTP LAN phones don't have one.
+    return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+  }
   var beadsData = { repos: [], available: false }; // Backlog view data (/api/beads)
   var currentView = 'inbox';
   var trackedOpen = false;     // is the "tracked projects" panel expanded?
@@ -822,6 +834,71 @@
       .catch(function () {});
   }
 
+  /* sendAgentAnswer delivers a card's answer. The answer id is reused on
+     every retry of the same answer, so a lost reply or a double tap is
+     answered from the server's record instead of typing the text twice.
+     A 202 means herdr errored after a send and the pane still looks blocked:
+     the answer may have landed, so the card says so and offers an explicit
+     resend instead of retrying silently. */
+  function sendAgentAnswer(btn, force) {
+    var card = btn.closest('.agent-card');
+    if (!card) return;
+    var input = card.querySelector('.agent-answer-input');
+    var sendBtn = card.querySelector('.agent-send-btn');
+    var key = btn.dataset.key;
+    var text = (input ? input.value : '').trim();
+    if (!text || !input) return;
+    var draftId = agentDraftId(input);
+    if (force || !agentAnswerIds[draftId]) agentAnswerIds[draftId] = newAnswerId();
+    var id = agentAnswerIds[draftId];
+    function notice(msg, unconfirmed) {
+      agentNotices[draftId] = { text: msg, unconfirmed: !!unconfirmed };
+      var n = card.querySelector('.agent-notice');
+      if (!n) return;
+      n.textContent = msg;
+      n.style.display = '';
+      if (unconfirmed) {
+        n.appendChild(el('button', { type: 'button', class: 'agent-force-btn', data: { key: key } },
+          ['send again anyway']));
+      }
+    }
+    if (sendBtn) sendBtn.disabled = true;
+    btn.disabled = true;
+    fetch('/api/agents/' + encodeURIComponent(key) + '/answer', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: text, id: id, force: !!force })
+    }).then(function (r) {
+      if (r.status === 409) {
+        delete agentAnswerIds[draftId];
+        notice('agent already moved on — refreshing…');
+        setTimeout(refreshAgents, 0);
+        return;
+      }
+      if (r.status === 202) {
+        if (sendBtn) sendBtn.disabled = false;
+        notice('may already be delivered — check the agent before sending again. ', true);
+        return;
+      }
+      if (!r.ok) {
+        if (sendBtn) sendBtn.disabled = false;
+        // Surface the server's reason (e.g. a rejected answer) as text.
+        return r.text().then(function (msg) {
+          notice('not sent: ' + (msg || ('HTTP ' + r.status)).trim());
+        });
+      }
+      delete agentDrafts[draftId];
+      delete agentAnswerIds[draftId];
+      notice('sent — waiting for the agent to resume…');
+      setTimeout(refreshAgents, 0);
+    }).catch(function () {
+      // No reply: the answer may or may not have landed. Keep the id, so
+      // tapping Send again is safe and won't type it twice.
+      if (sendBtn) sendBtn.disabled = false;
+      notice('no reply from the server — tap Send to retry (it won\'t be sent twice)');
+    });
+  }
+
   /* viewAgents — the mobile-first needs-you inbox. Each blocked-agent card
      shows project · label + the captured question, plus quick-tap prefill
      buttons (yes / no / approve), a free-text field, and a single Send
@@ -875,7 +952,16 @@
         class: 'agent-send-btn',
         data: { key: key }
       }, ['Send']);
-      var qNotice = el('div', { class: 'agent-notice', style: 'display:none' });
+      var saved = agentNotices[draftId];
+      var qNotice = el('div', { class: 'agent-notice', style: saved ? '' : 'display:none' },
+        saved ? [saved.text] : []);
+      if (saved && saved.unconfirmed) {
+        qNotice.appendChild(el('button', {
+          type: 'button',
+          class: 'agent-force-btn',
+          data: { key: key }
+        }, ['send again anyway']));
+      }
 
       return el('div', { class: 'agent-card', data: { key: key } }, [
         el('div', { class: 'agent-card-head' }, [
@@ -1099,41 +1185,12 @@
       }
       return;
     }
-    /* agents view: Send button POSTs the answer text; re-checks status first. */
-    var asSendBtn = e.target.closest('.agent-send-btn');
+    /* agents view: Send POSTs the answer; "send again anyway" (shown only
+       when delivery is unconfirmed) resends on purpose with a fresh id. */
+    var asSendBtn = e.target.closest('.agent-send-btn, .agent-force-btn');
     if (asSendBtn) {
       e.stopPropagation();
-      var asSendCard = asSendBtn.closest('.agent-card');
-      if (!asSendCard) return;
-      var asSendInput = asSendCard.querySelector('.agent-answer-input');
-      var asSendKey = asSendBtn.dataset.key;
-      var asSendText = (asSendInput ? asSendInput.value : '').trim();
-      if (!asSendText) return;
-      asSendBtn.disabled = true;
-      fetch('/api/agents/' + encodeURIComponent(asSendKey) + '/answer', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: asSendText })
-      }).then(function (r) {
-        if (r.status === 409) {
-          var asNotice = asSendCard.querySelector('.agent-notice');
-          if (asNotice) { asNotice.textContent = 'agent already moved on — refreshing…'; asNotice.style.display = ''; }
-          setTimeout(refreshAgents, 0);
-          return;
-        }
-        if (!r.ok) {
-          asSendBtn.disabled = false;
-          // Surface the server's reason (e.g. a rejected answer) as text.
-          return r.text().then(function (msg) {
-            var errNotice = asSendCard.querySelector('.agent-notice');
-            if (errNotice) { errNotice.textContent = 'not sent: ' + (msg || ('HTTP ' + r.status)).trim(); errNotice.style.display = ''; }
-          });
-        }
-        if (asSendInput) delete agentDrafts[agentDraftId(asSendInput)];
-        var okNotice = asSendCard.querySelector('.agent-notice');
-        if (okNotice) { okNotice.textContent = 'sent — waiting for the agent to resume…'; okNotice.style.display = ''; }
-        setTimeout(refreshAgents, 0);
-      }).catch(function () { asSendBtn.disabled = false; });
+      sendAgentAnswer(asSendBtn, asSendBtn.classList.contains('agent-force-btn'));
       return;
     }
     var row = e.target.closest('[data-url]');

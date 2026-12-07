@@ -83,6 +83,8 @@ type Server struct {
 	// agentsSnap is the latest agent snapshot served by GET /api/agents.
 	// setAgentSnapshot writes it; handleAgents reads it.
 	agentsSnap agentSnapshot
+	// answers makes phone answers idempotent (see answerLedger).
+	answers answerLedger
 
 	// testNotifyFn, when non-nil, is called once per new-ask notification
 	// instead of (in addition to) the real push/fanout path. Tests use this
