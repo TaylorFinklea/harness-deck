@@ -15,6 +15,7 @@
      archive / settings" tabs are folded — see migrateLegacyURL(). */
   var VIEWS = [
     { id: 'inbox', label: 'inbox' },
+    { id: 'alerts', label: 'alerts' },
     { id: 'projects', label: 'projects' },
     { id: 'activity', label: 'activity' }
   ];
@@ -64,6 +65,8 @@
     return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
   }
   var beadsData = { repos: [], available: false }; // Backlog view data (/api/beads)
+  var alertsData = { alerts: [] }; // Alerts view data (/api/alerts)
+  var reportsLoaded = false; // set once the first /api/reports load lands
   var currentView = 'inbox';
   var trackedOpen = false;     // is the "tracked projects" panel expanded?
   var draggedName = null;      // project name currently being dragged, or null
@@ -1017,11 +1020,19 @@
     return window.HDBacklog ? HDBacklog.render(beadsData) : [emptyState(['backlog unavailable'])];
   }
 
-  var BUILDERS = { inbox: viewInbox, projects: viewProjects, activity: viewActivity, agents: viewAgents, backlog: viewBacklog };
+  /* viewAlerts — the Alerts view. HDAlerts owns the cards, drafts and the
+     request-id retry logic; the core only fetches and re-renders. */
+  function viewAlerts() {
+    return window.HDAlerts ? HDAlerts.render(alertsData) : [emptyState(['alerts unavailable'])];
+  }
+
+  var BUILDERS = { inbox: viewInbox, alerts: viewAlerts, projects: viewProjects, activity: viewActivity, agents: viewAgents, backlog: viewBacklog };
 
   function renderContent() {
     var tabs = el('nav', { class: 'view-tabs', 'aria-label': 'Dashboard views' }, VIEWS.map(function (v) {
-      return el('button', { type: 'button', class: 'view-tab', data: { view: v.id } }, [v.label]);
+      var label = v.label;
+      if (v.id === 'alerts' && window.HDAlerts && HDAlerts.activeCount()) label += ' (' + HDAlerts.activeCount() + ')';
+      return el('button', { type: 'button', class: 'view-tab', data: { view: v.id } }, [label]);
     }));
     var nodes = [el('h1', { class: 'sr-only', text: 'harness-deck dashboard' }), tabs];
     VIEWS.forEach(function (v) {
@@ -1107,7 +1118,7 @@
   /* one delegated click handler for every navigable row */
   document.addEventListener('click', function (e) {
     var tab = e.target.closest('.view-tab');
-    if (tab) { showView(tab.dataset.view); if (tab.dataset.view === 'agents') { refreshAgents(); } return; }
+    if (tab) { showView(tab.dataset.view); if (tab.dataset.view === 'agents') { refreshAgents(); } if (tab.dataset.view === 'alerts') { refreshAlerts(); } return; }
     var secHead = e.target.closest('.proj-sec.collapsible');
     if (secHead) {
       var secKey = secHead.dataset.proj + '\x00' + secHead.dataset.sec;
@@ -1370,6 +1381,7 @@
   HDKeys.chord('g', 'l', function () { showView('activity'); });
   if (window.HD_AGENTS) HDKeys.chord('g', 'n', function () { showView('agents'); refreshAgents(); });
   if (window.HD_BEADS) HDKeys.chord('g', 'b', function () { showView('backlog'); refreshBeads(); });
+  HDKeys.chord('g', 'w', function () { showView('alerts'); refreshAlerts(); });
   HDKeys.chord('g', 'g', function () { window.scrollTo({ top: 0, behavior: 'instant' }); });
 
   /* Inbox cursor key handler — capture phase so we intercept j/k
@@ -1552,6 +1564,7 @@
         projects: res[1].projects || [],
         discovered: res[1].discovered || []
       };
+      reportsLoaded = true;
       render();
     }).catch(function (err) {
       document.getElementById('content').replaceChildren(
@@ -1581,6 +1594,25 @@
   // (belt-and-suspenders alongside the server's 'beads' SSE broadcast).
   document.addEventListener('hd:beads-refresh', function () { if (window.HD_BEADS) refreshBeads(); });
 
+  /* refreshAlerts pulls /api/alerts. Fired on the SSE 'alerts' event, after
+     an action in the view, on entering the view, and once at startup. Always
+     re-renders so the tab's active count stays current from any view. */
+  function refreshAlerts() {
+    fetch('/api/alerts', { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d) return;
+        alertsData = d;
+        if (window.HDAlerts) HDAlerts.setData(alertsData);
+        // Before the first report load, a render would run the inbox cursor
+        // logic against an empty list and lose the saved row; the reports
+        // render picks the alert data up instead.
+        if (reportsLoaded) render();
+      })
+      .catch(function () {});
+  }
+  document.addEventListener('hd:alerts-refresh', refreshAlerts);
+
   /* live updates — the server pushes a 'change' event when the report index
      changes on disk; an 'agents' event when a herdr agent becomes newly blocked
      or answers; EventSource reconnects on its own if the stream drops. */
@@ -1591,6 +1623,8 @@
     es.addEventListener('agents', function () { refreshAgents(); });
     // 'beads' fires when the beads snapshot changes on disk (bd writes).
     es.addEventListener('beads', function () { refreshBeads(); });
+    // 'alerts' fires when any alert is raised or changes.
+    es.addEventListener('alerts', function () { refreshAlerts(); });
   }
 
   /* migrateLegacyURL — old `?v=overview|latest|archive|settings`
@@ -1603,6 +1637,8 @@
     if (window.HD_AGENTS && window.location.pathname === '/agents') {
       currentView = 'agents';
     }
+    // /alerts direct path (alert push notification URL).
+    if (window.location.pathname === '/alerts') currentView = 'alerts';
     var params = new URLSearchParams(window.location.search);
     var v = params.get('v');
     var openSettings = false;
@@ -1622,6 +1658,10 @@
     }
     else if (v === 'agents') {
       if (window.HD_AGENTS) currentView = 'agents';
+      params.delete('v');
+    }
+    else if (v === 'alerts') {
+      currentView = 'alerts';
       params.delete('v');
     }
     else if (v === 'inbox') {
@@ -1669,6 +1709,7 @@
   function registerCommands() {
     if (!(window.VimNav && VimNav.addCommand)) return;
     VimNav.addCommand('inbox', function () { archiveFilter = false; render(); showView('inbox'); }, 'go to inbox');
+    VimNav.addCommand('alerts', function () { showView('alerts'); refreshAlerts(); }, 'go to alerts');
     VimNav.addCommand('projects', function () { showView('projects'); }, 'go to projects');
     VimNav.addCommand('activity', function () { showView('activity'); }, 'go to activity timeline');
     if (window.HD_AGENTS) VimNav.addCommand('agents', function () { showView('agents'); refreshAgents(); }, 'go to needs-you agents view');
@@ -1709,6 +1750,7 @@
   restoreFocus();
   refresh();
   if (window.HD_BEADS) refreshBeads();
+  refreshAlerts();
   connectEvents();
   // When the shell is loaded at /agents (via a push notification tap), kick off
   // the initial agent fetch so the view populates without waiting for an SSE event.

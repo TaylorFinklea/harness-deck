@@ -463,6 +463,80 @@ curl http://127.0.0.1:7420/api/agents
 #   - tap Send, confirm the agent resumes
 ```
 
+## 11. Optional: alerts, session hooks and fixers
+
+The alerts view works with no setup: any agent can run
+`hdeck alert raise …` and the alert shows in the `alerts` tab, pages the phone
+(warning/critical, when push is set up), and fans out to the configured
+Slack/Discord/webhook destinations. Two optional pieces get the user's
+instructions back to an agent faster.
+
+### Session hooks (pick instructions up when a session starts)
+
+Claude Code, in `~/.claude/settings.json` (or a project's
+`.claude/settings.json`):
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "hdeck alert inbox --hook" }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "hdeck alert inbox --hook" }] }]
+  }
+}
+```
+
+Codex, in `~/.codex/hooks.json` (then approve it in `/hooks`):
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{ "matcher": "startup|resume", "hooks": [{ "type": "command", "command": "hdeck alert inbox --hook" }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "hdeck alert inbox --hook" }] }]
+  }
+}
+```
+
+The hook infers the project from the git repo it runs in, prints nothing when
+there is nothing pending, and never fails the session. Scheduled agents (cron,
+launchd, Claude Code scheduled tasks) should run `hdeck alert inbox` as their
+first step instead.
+
+### Fixers (start an agent when the user leaves an instruction)
+
+A fixer is a command harness-deck runs when the user leaves an instruction on a
+matching alert. The command comes only from this config, never from an alert.
+
+```json
+{
+  "alerts": {
+    "fixers": [
+      {
+        "name": "claude",
+        "projects": ["homelab"],
+        "sources": ["claude-code:*"],
+        "command": ["claude", "-p", "{prompt}", "--permission-mode", "acceptEdits"],
+        "timeout_min": 30
+      }
+    ]
+  }
+}
+```
+
+- First match wins; empty `projects` / `sources` match everything.
+- `{prompt}`, `{alert_id}` and `{project}` are replaced inside arguments (no
+  shell). The prompt carries the alert, the instructions, and the exact
+  `hdeck alert note|resolve` commands to report back with.
+- The working directory is `dir`, or the project's root as the dashboard
+  discovered it. With neither, the fixer is skipped and the alert says so.
+- One run per alert at a time; output goes to
+  `~/.harness/alerts/<project>/<id>.fixer.log` (the alert card links it).
+- A fixer runs unattended with whatever permissions its command grants. Scope
+  `projects`/`sources` tightly and choose the permission flags deliberately.
+- The fixer must find its binary on the service's PATH: use an absolute path
+  (e.g. `/opt/homebrew/bin/claude`) under `brew services`.
+
+Restart the service after changing `alerts`.
+
 ## Agent checklist
 
 - Check for an existing install (`hdeck version`) — if present, `brew upgrade`,

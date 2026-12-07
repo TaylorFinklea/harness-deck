@@ -611,11 +611,11 @@
 /* --- agents needs-you view ---
    Phone-first layout: full-width cards, large tap targets, question
    text readable at arm's length. Desktop shows the same compact form. */
-.agent-card {
+.agent-card, .al-card {
   padding: 14px 4px;
   border-top: 1px dotted var(--tn-bg-highlight);
 }
-.agent-card:first-child { border-top: none; }
+.agent-card:first-child, .al-card:first-child { border-top: none; }
 .agent-card-head {
   display: flex;
   align-items: center;
@@ -624,7 +624,7 @@
   margin-bottom: 8px;
   font-size: 12px;
 }
-.agent-project { color: var(--tn-blue); font-weight: 500; }
+.agent-project, .al-project { color: var(--tn-blue); font-weight: 500; }
 .agent-sep { color: var(--tn-comment); }
 .agent-label { color: var(--tn-fg-dark); }
 .agent-question {
@@ -641,13 +641,13 @@
   max-height: 180px;
   overflow-y: auto;
 }
-.agent-prefills {
+.agent-prefills, .al-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   margin-bottom: 8px;
 }
-.agent-prefill-btn {
+.agent-prefill-btn, .al-btn {
   padding: 6px 14px;
   min-height: 36px;
   font-size: 12px;
@@ -658,13 +658,13 @@
   color: var(--tn-fg);
   cursor: pointer;
 }
-.agent-prefill-btn:hover,
-.agent-prefill-btn:active {
+.agent-prefill-btn:hover, .al-btn:hover,
+.agent-prefill-btn:active, .al-btn:active {
   background: var(--tn-blue);
   color: var(--tn-bg);
   border-color: var(--tn-blue);
 }
-.agent-answer-input {
+.agent-answer-input, .al-input {
   width: 100%;
   box-sizing: border-box;
   padding: 8px 10px;
@@ -678,11 +678,11 @@
   margin-bottom: 8px;
   display: block;
 }
-.agent-answer-input:focus {
+.agent-answer-input:focus, .al-input:focus {
   outline: none;
   border-color: var(--tn-blue);
 }
-.agent-send-btn {
+.agent-send-btn, .al-send-btn {
   padding: 8px 20px;
   min-height: 40px;
   font-size: 13px;
@@ -694,14 +694,52 @@
   border-radius: 3px;
   cursor: pointer;
 }
-.agent-send-btn:hover,
-.agent-send-btn:active { background: var(--tn-cyan); }
-.agent-send-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.agent-notice {
+.agent-send-btn:hover, .al-send-btn:hover,
+.agent-send-btn:active, .al-send-btn:active { background: var(--tn-cyan); }
+.agent-send-btn:disabled, .al-send-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.agent-notice, .al-notice {
   margin-top: 8px;
   font-size: 11px;
   color: var(--tn-yellow);
 }
+/* --- alerts view ---
+   Reuses the agent-card form controls; adds severity, thread and fixer bits. */
+.al-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+.al-sev { font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+  padding: 1px 6px; border-radius: 3px; background: var(--tn-bg-highlight); color: var(--tn-fg-dark); }
+.al-sev.warning { background: rgba(224, 175, 104, 0.18); color: var(--tn-yellow); }
+.al-sev.critical { background: rgba(247, 118, 142, 0.2); color: var(--tn-red); }
+.al-sev.info { background: rgba(122, 162, 247, 0.16); color: var(--tn-blue); }
+.al-title { font-weight: 600; color: var(--tn-fg); }
+.al-count { font-size: 11px; color: var(--tn-comment); }
+.al-meta { font-size: 11px; color: var(--tn-comment); margin-bottom: 8px; }
+.al-state.acked { color: var(--tn-cyan); }
+.al-state.resolved { color: var(--tn-green); }
+.al-pending { color: var(--tn-yellow); }
+.al-detail { font-size: 12px; white-space: pre-wrap; word-break: break-word; color: var(--tn-fg);
+  background: var(--tn-bg-highlight); border: 1px solid var(--tn-bg-dark); border-radius: 3px;
+  padding: 8px 10px; margin-bottom: 8px; max-height: 180px; overflow-y: auto; }
+.al-link { font-size: 12px; margin-bottom: 8px; word-break: break-all; }
+.al-thread { border-left: 2px solid var(--tn-bg-highlight); padding-left: 10px; margin: 4px 0 10px; }
+.al-note { font-size: 12px; margin-bottom: 6px; }
+.al-note-by { color: var(--tn-blue); font-weight: 500; margin-right: 6px; }
+.al-by-agent .al-note-by { color: var(--tn-green1); }
+.al-by-system .al-note-by, .al-by-system .al-note-text { color: var(--tn-comment); }
+.al-instr .al-note-by { color: var(--tn-orange); }
+.al-note-at { color: var(--tn-comment); font-size: 11px; }
+.al-note-text { white-space: pre-wrap; word-break: break-word; color: var(--tn-fg); }
+.al-more { font-size: 11px; color: var(--tn-comment); margin-bottom: 4px; }
+.al-fixer { font-size: 11px; color: var(--tn-comment); margin-bottom: 8px; }
+.al-fixer.running { color: var(--tn-cyan); }
+.al-input { resize: vertical; min-height: 56px; }
+.al-send-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.al-instr-label { font-size: 12px; color: var(--tn-fg-dark); display: flex; align-items: center; gap: 6px; min-height: 36px; }
+.al-instr-cb { width: 18px; height: 18px; }
+.al-notice.ok { color: var(--tn-green); }
+.al-resolved-list { margin-top: 14px; }
+.al-resolved-list > summary { cursor: pointer; color: var(--tn-comment); font-size: 12px; padding: 6px 4px; }
+.al-card.al-resolved, .al-card.al-resolved .al-title { opacity: .85; }
+
 .agent-force-btn {
   margin-left: 4px;
   padding: 2px 8px;

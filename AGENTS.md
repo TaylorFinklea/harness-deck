@@ -143,6 +143,7 @@ go test ./internal/render -run TestReport   # run one package / one test
 ./harness-deck new --title "first report"   # scaffold a starter report.json
 ./harness-deck register /path/to/project    # add a project root to the config
 ./harness-deck contract                     # print the embedded report contract (--publishing for the guide)
+./harness-deck alert raise --title "…"      # raise an alert (inbox / note / resolve / list)
 ./harness-deck version
 ```
 
@@ -203,6 +204,13 @@ starting point:
   values; the server's answer handler also rejects control characters and
   answers over 4 KB. Wired in `server/agents.go` (watcher tick, `GET
   /api/agents`, `POST /api/agents/{key}/answer`, `/agents` shell route).
+- **`alerts`** — the Alerts view's store: one JSON file per alert under
+  `~/.harness/alerts/<project>/`, written only through this package (CLI
+  `alert …`, MCP `raise_alert`/`check_alerts`/…, and `/api/alerts`) under one
+  flock. Raise dedupes by `key`; user actions carry a `request_id` so retries
+  are no-ops; instructions are a mailbox with a `delivered_seq` cursor.
+  `Runner` starts config-defined fixers (argv, never from an alert). Wired in
+  `server/alerts.go` (watcher, push fan-out, herdr pane handoff).
 - **`push`** — Web Push delivery, stdlib-only: VAPID (RFC 8292) keypair gen
   + JWT signing, RFC 8291 `aes128gcm` payload encryption (HKDF + AES-GCM),
   HTTP POST to subscription endpoints, plus a JSON-backed subscription store.

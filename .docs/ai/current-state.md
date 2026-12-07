@@ -2,6 +2,19 @@
 
 _Loop state only. Shipped-work history → roadmap.md; rationale → decisions.md._
 
+
+## 2026-12-07 — Alerts v1 (PR open)
+
+- Branch `claude/project-thread-cpflp9`: new Alerts view separate from reports.
+  Spec: `.docs/ai/phases/alerts-spec.md`. Store + fixer runner in
+  `internal/alerts`, server wiring in `internal/server/alerts.go`, CLI
+  `alert …`, MCP alert tools, `aggregator-alerts.js` tab.
+- Verified: `go test ./...` green; browser suite 31/31; manual run with a fake
+  fixer script: instruction → fixer started → fixer resolved via CLI → exit 0
+  recorded; desktop + phone screenshots of the tab.
+- Still human-gated: a real `claude -p` fixer and a real session hook on the
+  user's Mac, then release.
+
 ## 2026-12-07 — phone answers can't be typed twice (branch `claude/project-thread-yomh24`)
 
 - Answer ids + 202 "unconfirmed" on the herdr answer path (decisions.md

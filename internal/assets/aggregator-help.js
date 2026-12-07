@@ -48,6 +48,7 @@
       [['g', 'i'], 'go to inbox'],
       [['g', 'p'], 'go to projects'],
       [['g', 'l'], 'go to activity timeline'],
+      [['g', 'w'], 'go to alerts (w for warnings)'],
       [['g', 'a'], 'go to inbox + archive filter on'],
       [['g', 'd'], 'go to dashboard (alias: g h, q on a report)'],
       [['g', 't'], 'cycle to next in-app tab (g T reverses)'],
