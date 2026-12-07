@@ -644,22 +644,30 @@ func (s *Store) Inbox(f Filter, by string, peek bool) ([]Delivery, error) {
 	return out, nil
 }
 
-// MarkDelivered advances an alert's cursor to seq (used when a fixer or a
-// herdr pane is handed the instruction directly).
-func (s *Store) MarkDelivered(project, id string, seq int, by string) (Alert, error) {
+// Claim atomically takes an alert's pending instructions: under the store
+// lock it reads them, advances the cursor past them, and returns exactly the
+// ones this caller now owns. A concurrent Inbox (a session hook, MCP
+// check_alerts) or another Claim gets the rest or nothing, so the same
+// instruction is never acted on twice. Used when a fixer or a herdr pane is
+// handed the instructions directly.
+func (s *Store) Claim(project, id, by string) (Alert, []Note, error) {
 	unlock, err := s.lock()
 	if err != nil {
-		return Alert{}, err
+		return Alert{}, nil, err
 	}
 	defer unlock()
 	a, err := s.read(project, id)
 	if err != nil {
-		return Alert{}, err
+		return Alert{}, nil, err
 	}
-	if err := s.markDelivered(&a, seq, by, s.now()); err != nil {
-		return Alert{}, err
+	p := a.Pending()
+	if len(p) == 0 {
+		return a, nil, nil
 	}
-	return a, nil
+	if err := s.markDelivered(&a, p[len(p)-1].Seq, by, s.now()); err != nil {
+		return Alert{}, nil, err
+	}
+	return a, p, nil
 }
 
 func (s *Store) markDelivered(a *Alert, seq int, by string, now time.Time) error {

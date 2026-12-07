@@ -51,6 +51,7 @@
   function agentDraftId(el) { return el.dataset.key + '|' + (el.dataset.since || ''); }
   var beadsData = { repos: [], available: false }; // Backlog view data (/api/beads)
   var alertsData = { alerts: [] }; // Alerts view data (/api/alerts)
+  var reportsLoaded = false; // set once the first /api/reports load lands
   var currentView = 'inbox';
   var trackedOpen = false;     // is the "tracked projects" panel expanded?
   var draggedName = null;      // project name currently being dragged, or null
@@ -1479,6 +1480,7 @@
         projects: res[1].projects || [],
         discovered: res[1].discovered || []
       };
+      reportsLoaded = true;
       render();
     }).catch(function (err) {
       document.getElementById('content').replaceChildren(
@@ -1518,7 +1520,10 @@
         if (!d) return;
         alertsData = d;
         if (window.HDAlerts) HDAlerts.setData(alertsData);
-        render();
+        // Before the first report load, a render would run the inbox cursor
+        // logic against an empty list and lose the saved row; the reports
+        // render picks the alert data up instead.
+        if (reportsLoaded) render();
       })
       .catch(function () {});
   }

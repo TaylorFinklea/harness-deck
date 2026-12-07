@@ -281,3 +281,41 @@ func TestRunnerWithoutMatchOrDirDoesNothing(t *testing.T) {
 		t.Fatal("instruction should stay pending when no fixer ran")
 	}
 }
+
+func TestClaimIsExclusiveWithInbox(t *testing.T) {
+	s := newStore(t)
+	r, _ := s.Raise(RaiseInput{Project: "p", Title: "x"})
+	_, _ = s.Apply("p", r.Alert.ID, Change{By: ByUser, Kind: KindInstruction, Text: "do it"})
+	got, _ := s.Inbox(Filter{Project: "p"}, "hook", false)
+	if len(got) != 1 {
+		t.Fatalf("inbox: %+v", got)
+	}
+	_, claimed, err := s.Claim("p", r.Alert.ID, "fixer")
+	if err != nil || len(claimed) != 0 {
+		t.Fatalf("claim after inbox must get nothing: %v %v", claimed, err)
+	}
+}
+
+func TestRunnerDoesNotRunInstructionsClaimedElsewhere(t *testing.T) {
+	s := newStore(t)
+	r, _ := s.Raise(RaiseInput{Project: "p", Title: "x"})
+	_, _ = s.Apply("p", r.Alert.ID, Change{By: ByUser, Kind: KindInstruction, Text: "go"})
+	ran := false
+	runner := &Runner{
+		Store:  s,
+		Fixers: []Fixer{{Name: "f", Command: []string{"true"}}},
+		// A hook picks the instruction up while the runner resolves the dir.
+		ProjectDir: func(string) string { _, _ = s.Inbox(Filter{Project: "p"}, "hook", false); return "/tmp" },
+		exec: func(context.Context, Fixer, string, []string, []string, string) (int, error) {
+			ran = true
+			return 0, nil
+		},
+	}
+	if n, err := runner.Start("p", r.Alert.ID); n != "" || err != nil {
+		t.Fatalf("fixer started for an instruction a hook already took: %q %v", n, err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if ran {
+		t.Fatal("fixer command ran")
+	}
+}

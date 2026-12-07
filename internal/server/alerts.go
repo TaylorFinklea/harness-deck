@@ -201,14 +201,23 @@ func (s *Server) deliverToPane(parent context.Context, a alerts.Alert) bool {
 	if !ready {
 		return false
 	}
-	if err := s.agents.Send(ctx, a.Pane, msg); err != nil {
-		// herdr may have typed it before failing; mark delivered anyway so a
-		// retry can't type it twice, and say so on the alert.
-		log.Printf("harness-deck: alert %s/%s: herdr send: %v", a.Project, a.ID, err)
-		_, _ = s.alerts.MarkDelivered(a.Project, a.ID, pending[len(pending)-1].Seq, "herdr pane "+a.Pane+" (send reported an error; it may or may not have arrived)")
-		return true
+	// Claim first so a hook or check_alerts racing this can't also act on
+	// the same instructions; then type exactly what was claimed.
+	_, claimed, err := s.alerts.Claim(a.Project, a.ID, "herdr pane "+a.Pane)
+	if err != nil || len(claimed) == 0 {
+		return false
 	}
-	_, _ = s.alerts.MarkDelivered(a.Project, a.ID, pending[len(pending)-1].Seq, "herdr pane "+a.Pane)
+	texts = texts[:0]
+	for _, n := range claimed {
+		texts = append(texts, n.Text)
+	}
+	msg = fmt.Sprintf("[harness-deck alert %s/%s: %s] %s", a.Project, a.ID, a.Title, strings.Join(texts, " / "))
+	if validAnswer(msg) != "" || s.agents.Send(ctx, a.Pane, msg) != nil {
+		// herdr may have typed it before failing; never retype it, but say so.
+		_, _ = s.alerts.Apply(a.Project, a.ID, alerts.Change{By: alerts.BySystem, Kind: alerts.KindComment,
+			Text: "Sending to herdr pane " + a.Pane + " reported an error; the instruction may not have arrived. Leave it again to retry."})
+		log.Printf("harness-deck: alert %s/%s: herdr send failed", a.Project, a.ID)
+	}
 	return true
 }
 

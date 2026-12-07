@@ -172,8 +172,7 @@ func (r *Runner) launch(project, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	pending := a.Pending()
-	if len(pending) == 0 {
+	if len(a.Pending()) == 0 {
 		return "", nil
 	}
 	f, ok := r.Find(a)
@@ -190,6 +189,16 @@ func (r *Runner) launch(project, id string) (string, error) {
 		r.changed()
 		return "", nil
 	}
+	// Claim under the store lock: only instructions this run now owns are
+	// acted on. If a hook or check_alerts took them first, there is nothing
+	// left and no fixer starts.
+	a, pending, err := r.Store.Claim(project, id, "fixer "+f.Name)
+	if err != nil {
+		return "", err
+	}
+	if len(pending) == 0 {
+		return "", nil
+	}
 	seq := pending[len(pending)-1].Seq
 	prompt := Prompt(a, pending, r.Bin)
 	args := make([]string, len(f.Command))
@@ -202,9 +211,6 @@ func (r *Runner) launch(project, id string) (string, error) {
 	env := append(os.Environ(), "HDECK_PROMPT="+prompt, "HDECK_ALERT_ID="+id, "HDECK_ALERT_PROJECT="+project)
 	logPath := r.Store.LogPath(project, id)
 
-	if _, err := r.Store.MarkDelivered(project, id, seq, "fixer "+f.Name); err != nil {
-		return "", err
-	}
 	started := r.Store.now()
 	if _, err := r.Store.SetFixer(project, id, FixerRun{Name: f.Name, Seq: seq, Started: started, Log: logPath},
 		fmt.Sprintf("Fixer %q started in %s.", f.Name, dir)); err != nil {

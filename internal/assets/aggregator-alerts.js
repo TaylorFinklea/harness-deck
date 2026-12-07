@@ -90,7 +90,7 @@ window.HDAlerts = (function () {
       a.count > 1 ? el('span', { class: 'al-count', text: '×' + a.count }) : null
     ]);
     var meta = el('div', { class: 'al-meta' }, [
-      el('span', { class: 'agent-project', text: a.project }),
+      el('span', { class: 'al-project', text: a.project }),
       a.source ? el('span', { class: 'al-src', text: ' · ' + a.source }) : null,
       el('span', { class: 'al-state ' + a.state, text: ' · ' + a.state }),
       el('span', { class: 'al-when', text: ' · last ' + ago(a.last_seen) + (a.count > 1 ? ', first ' + ago(a.first_seen) : '') }),
@@ -111,12 +111,12 @@ window.HDAlerts = (function () {
     if (fx) kids.push(fx);
 
     var actions = [];
-    if (a.state === 'open') actions.push(el('button', { type: 'button', class: 'agent-prefill-btn', data: { alertAction: 'ack', key: k } }, ['ack']));
-    if (!resolved) actions.push(el('button', { type: 'button', class: 'agent-prefill-btn', data: { alertAction: 'resolve', key: k } }, ['resolve']));
-    else actions.push(el('button', { type: 'button', class: 'agent-prefill-btn', data: { alertAction: 'reopen', key: k } }, ['reopen']));
-    kids.push(el('div', { class: 'agent-prefills' }, actions));
+    if (a.state === 'open') actions.push(el('button', { type: 'button', class: 'al-btn', data: { alertAction: 'ack', key: k } }, ['ack']));
+    if (!resolved) actions.push(el('button', { type: 'button', class: 'al-btn', data: { alertAction: 'resolve', key: k } }, ['resolve']));
+    else actions.push(el('button', { type: 'button', class: 'al-btn', data: { alertAction: 'reopen', key: k } }, ['reopen']));
+    kids.push(el('div', { class: 'al-actions' }, actions));
 
-    var ta = el('textarea', { class: 'agent-answer-input al-input', rows: '2', placeholder: 'add a note…', 'aria-label': 'note on ' + a.title, data: { key: k } });
+    var ta = el('textarea', { class: 'al-input', rows: '2', placeholder: 'add a note…', 'aria-label': 'note on ' + a.title, data: { key: k } });
     ta.value = d.text;
     if (focusKey === k) setTimeout(function () { if (ta.isConnected) { ta.focus(); var n = ta.value.length; ta.setSelectionRange(n, n); } }, 0);
     var instrLabel = a.has_fixer ? 'ask the agent to do this (starts a fixer)' : 'ask the agent to do this';
@@ -125,11 +125,11 @@ window.HDAlerts = (function () {
     kids.push(ta);
     kids.push(el('div', { class: 'al-send-row' }, [
       el('label', { class: 'al-instr-label' }, [cb, ' ' + instrLabel]),
-      el('button', { type: 'button', class: 'agent-send-btn', data: { alertAction: 'note', key: k } }, ['Send'])
+      el('button', { type: 'button', class: 'al-send-btn', data: { alertAction: 'note', key: k } }, ['Send'])
     ]));
     var nt = notices[k];
-    kids.push(el('div', { class: 'agent-notice' + (nt && nt.level === 'ok' ? ' ok' : ''), style: nt ? '' : 'display:none', text: nt ? nt.text : '' }));
-    return el('div', { class: 'agent-card al-card al-' + a.state, data: { key: k } }, kids);
+    kids.push(el('div', { class: 'al-notice' + (nt && nt.level === 'ok' ? ' ok' : ''), style: nt ? '' : 'display:none', text: nt ? nt.text : '' }));
+    return el('div', { class: 'al-card al-' + a.state, data: { key: k } }, kids);
   }
 
   function render(data) {
@@ -161,7 +161,7 @@ window.HDAlerts = (function () {
 
   function setNotice(k, text, level) {
     notices[k] = text ? { text: text, level: level || 'warn' } : null;
-    var node = document.querySelector('.al-card[data-key="' + CSS.escape(k) + '"] .agent-notice');
+    var node = document.querySelector('.al-card[data-key="' + CSS.escape(k) + '"] .al-notice');
     if (node) { node.textContent = text || ''; node.style.display = text ? '' : 'none'; node.classList.toggle('ok', level === 'ok'); }
   }
 
