@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/TaylorFinklea/harness-deck/internal/alerts"
 	"github.com/TaylorFinklea/harness-deck/internal/notify"
 )
 
@@ -87,6 +88,28 @@ type Config struct {
 	// Beads gates the read-only Backlog view over `bd` (beads) issues. Opt-in:
 	// the dashboard shells `bd` and shows the view only when Beads.Enabled.
 	Beads BeadsConfig `json:"beads,omitempty"`
+	// Alerts configures the Alerts view: where alert files live and which
+	// fixer commands may be started when the user leaves an instruction.
+	Alerts AlertsConfig `json:"alerts,omitempty"`
+}
+
+// AlertsConfig drives the Alerts view. The store itself is always on (it is
+// just files); Fixers are opt-in — with none configured an instruction waits
+// in the alert's mailbox for an agent to pick it up.
+type AlertsConfig struct {
+	// Dir is the alerts store. Default "~/.harness/alerts".
+	Dir string `json:"dir,omitempty"`
+	// Fixers start an agent when the user leaves an instruction on a
+	// matching alert. First match wins.
+	Fixers []alerts.Fixer `json:"fixers,omitempty"`
+}
+
+// AlertsDir is the expanded alerts store directory.
+func (c Config) AlertsDir() string {
+	if c.Alerts.Dir == "" {
+		return Expand("~/.harness/alerts")
+	}
+	return Expand(c.Alerts.Dir)
 }
 
 // BeadsConfig gates the read-only Backlog view. Fully opt-in: with Enabled
@@ -232,6 +255,11 @@ func Load() (Config, error) {
 	for i, d := range c.Notifications {
 		if err := d.Validate(); err != nil {
 			return c, fmt.Errorf("notifications[%d] (%q): %w", i, d.Name, err)
+		}
+	}
+	for i, f := range c.Alerts.Fixers {
+		if err := f.Validate(); err != nil {
+			return c, fmt.Errorf("alerts.fixers[%d] (%q): %w", i, f.Name, err)
 		}
 	}
 	if _, err := c.TrustedNets(); err != nil {

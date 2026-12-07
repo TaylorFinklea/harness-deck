@@ -108,3 +108,14 @@ func patch(path string, allowMissing bool, mutate func(doc map[string]any) error
 	}
 	return AtomicWrite(path, append(out, '\n'), 0o644)
 }
+
+// Lock takes the same exclusive advisory lock Patch uses, on an arbitrary
+// lock-file path (created if absent), and returns the release func. Callers
+// that need a read-modify-write spanning several files — the alerts store
+// deduping a raise across a project's alerts — hold it for the whole span.
+func Lock(path string) (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
+	return lockFile(path)
+}

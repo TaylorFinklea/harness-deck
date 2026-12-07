@@ -41,6 +41,7 @@ func safePathComponent(s string) bool {
 // is a small JSON Schema fragment; clients use it to coach the user
 // (Claude Code, for example, surfaces it as a popover on the tool call).
 func (s *Server) registerDefaults() {
+	s.registerAlertTools()
 	s.register(Tool{
 		Name: "publish_report",
 		Description: "Publish a harness-deck report. Atomically writes report.json " +

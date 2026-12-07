@@ -204,6 +204,19 @@ to unsigned binaries, and doctor prints the exact fix. Details, cert renewal
 (`hdeck cert --renew` in cron), and manual steps for older binaries:
 [`docs/SETUP.md`](docs/SETUP.md#6-optional-tailscale-https-pwa-and-push).
 
+## Alerts
+
+Reports are records; alerts are interruptions. An agent raises one only when
+something needs you (`hdeck alert raise --title "Nightly backup failed"`, or the
+`raise_alert` MCP tool). It pages your phone, and repeats of the same problem
+bump one alert instead of paging again. In the **alerts** tab you ack it,
+resolve it, or leave a note marked _ask the agent to do this_. That instruction
+is typed into the agent's herdr pane if it is still there, handed to a fixer
+command you configured (for example `claude -p`), or held until an agent checks
+in with `hdeck alert inbox` (a one-line session hook does it for Claude Code and
+Codex). Setup: [`docs/SETUP.md`](docs/SETUP.md#11-optional-alerts-session-hooks-and-fixers);
+the rules agents follow: [`CONTRACT.md`](CONTRACT.md#alerts).
+
 ## Security model
 
 harness-deck has no login, so it enforces a network boundary instead. Every

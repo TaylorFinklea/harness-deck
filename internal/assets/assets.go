@@ -48,6 +48,9 @@ var aggregatorTreeJS string
 //go:embed aggregator-backlog.js
 var aggregatorBacklogJS string
 
+//go:embed aggregator-alerts.js
+var aggregatorAlertsJS string
+
 // AggregatorJS assembles the dashboard script from the separate-IIFE modules
 // plus the core IIFE, in load order:
 //
@@ -56,7 +59,8 @@ var aggregatorBacklogJS string
 //     HDTree must exist before the core IIFE runs.
 //  2. aggregator-backlog.js (window.HDBacklog) — the Backlog view's rendering,
 //     cursor, SVG graph, and drill-in. Prepended for the same reason: the core's
-//     viewBacklog()/HDBacklog.paint() run during init.
+//     viewBacklog()/HDBacklog.paint() run during init. aggregator-alerts.js
+//     (window.HDAlerts, the Alerts view) follows for the same reason.
 //  3. The core IIFE: aggregator.js opens it (omitting the closing })(); ), the
 //     settings/push/destinations fragment continues it inside that same IIFE
 //     (declarations hoist across the whole IIFE, so that split is
@@ -67,7 +71,7 @@ var aggregatorBacklogJS string
 // The separate-IIFE modules bind window.HDDom (loaded first by the shell) and
 // expose their own namespace; the core talks to them only through that
 // (roadmap "aggregator.js split").
-var AggregatorJS = aggregatorTreeJS + "\n" + aggregatorBacklogJS + "\n" +
+var AggregatorJS = aggregatorTreeJS + "\n" + aggregatorBacklogJS + "\n" + aggregatorAlertsJS + "\n" +
 	aggregatorCoreJS + "\n" + aggregatorSettingsJS + "\n})();\n" +
 	"\n" + aggregatorHelpJS
 

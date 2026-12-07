@@ -297,3 +297,81 @@ When the configured notify command runs, it receives:
 | `HD_RUN_DIR` | absolute path to the run directory |
 | `HD_RESPONSE_VALUE` | the answer value (plain string) |
 | `HD_RESPONSE_JSON` | `{"block":"…","value":"…","note":"…"}` |
+
+## Alerts
+
+Alerts are separate from reports. A report is the finished artifact of a run;
+an alert is a short signal that something needs the user **now** (a failing
+check, a stuck job, something only they can fix). Raise one only when that is
+true: `warning` and `critical` alerts page the user's phone.
+
+Alerts are written through harness-deck, never as files you author: the CLI
+(`harness-deck alert …`), the MCP tools, or `POST /api/alerts`. They live at
+`~/.harness/alerts/<project>/<id>.json` (config `alerts.dir`).
+
+### Raising
+
+| field | required | meaning |
+|---|---|---|
+| `project` | yes | project name; the CLI defaults it to the git repo's directory name |
+| `title` | yes | one-line summary, ≤ 200 bytes |
+| `key` | no | dedupe key for the condition (default: slug of the title) |
+| `severity` | no | `info` · `warning` (default) · `critical`; `info` never pages |
+| `detail` | no | a few lines of plain text, ≤ 8 KB |
+| `source` | no | who raised it, e.g. `claude-code:backup-check` |
+| `link` | no | `/r/<project>/<run>` for a report, or an `https://` URL |
+| `pane` | no | herdr pane id of the raising agent (CLI/HTTP only) |
+
+Raising again with the same `project` + `key` bumps that alert's `count` and
+`last_seen` instead of creating a second one, and does not page again. Raising
+on a resolved alert reopens it (and pages once).
+
+### Lifecycle
+
+`open` → `acked` (the user has seen it) → `resolved`. The user acks, resolves,
+reopens, and leaves notes in the dashboard. Agents add notes and may resolve an
+alert themselves when the condition clears; they never ack.
+
+### Instructions and the mailbox
+
+A user note marked "ask the agent to do this" has `kind: "instruction"`. Each
+alert keeps `delivered_seq`, the last instruction an agent picked up; any later
+instruction is pending. When an instruction is left, harness-deck hands it off
+to the first of:
+
+1. the herdr pane that raised the alert (`pane`), if that agent is idle or
+   blocked: the text is typed in;
+2. a configured fixer (`alerts.fixers` in config) whose `projects` / `sources`
+   match: harness-deck runs its command with the prompt;
+3. otherwise the alert's mailbox, until an agent calls `alert inbox` /
+   `check_alerts`.
+
+Picking up instructions advances `delivered_seq` and adds a system note saying
+who took them, so they are delivered once. Report back with `alert note` or
+`alert resolve`.
+
+### Commands and tools
+
+| CLI | MCP tool | purpose |
+|---|---|---|
+| `alert raise --title T …` | `raise_alert` | create, or bump the alert with the same key |
+| `alert inbox [--hook] [--peek]` | `check_alerts` | pending instructions, marked picked up |
+| `alert note --id ID TEXT` | `note_alert` | add a note |
+| `alert resolve --id ID [TEXT]` | `resolve_alert` | resolve, with an optional final note |
+| `alert list [--all] [--resolved]` | `list_alerts` | list alerts |
+
+`alert inbox --hook` prints plain text (nothing when empty) for a Claude Code or
+Codex `SessionStart` / `UserPromptSubmit` hook, whose stdout both harnesses add
+to the model's context.
+
+### HTTP
+
+- `GET /api/alerts` — every alert, active first.
+- `POST /api/alerts` — raise; body uses the field names above.
+- `POST /api/alerts/{project}/{id}` — a user action:
+  `{"action":"ack|resolve|reopen|", "kind":"comment|instruction", "text":"…", "request_id":"…"}`.
+  `request_id` makes it idempotent: a repeat of an id already applied returns
+  `"applied": false` and changes nothing. The response's `handoff` is `pane`,
+  `fixer:<name>` or `mailbox` for an instruction.
+- `GET /api/alerts/{project}/{id}/log` — tail of the latest fixer log.
+- SSE `event: alerts` fires whenever any alert changes.

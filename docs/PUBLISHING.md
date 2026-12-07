@@ -338,6 +338,38 @@ and personal asks to your Discord without crossing wires. Fan-out fires
 once per newly-appeared open ask — answered, archived, or duplicate
 asks don't re-fire.
 
+## Raising an alert (when something needs the user now)
+
+Reports are records; **alerts** are interruptions. When a check fails, a job
+is stuck, or something only the user can fix comes up, raise an alert instead
+of (or as well as) writing a report:
+
+```sh
+harness-deck alert raise --title "Nightly backup failed" --key nightly-backup \
+  --severity warning --source "claude-code:backup-check" \
+  --detail "restic exited 1: repository locked"
+```
+
+- Use a stable `--key` per condition. A check that runs every 10 minutes and
+  raises the same key bumps one alert's count; the user is paged once.
+- `warning` and `critical` page the phone; `info` just lists.
+- When the condition clears, resolve it yourself:
+  `harness-deck alert resolve --id <id> "backup ran clean"`.
+
+The user can ack, resolve, or leave a note marked "ask the agent to do this".
+That note is an **instruction** for you. Pick instructions up at the start of
+your work in a project:
+
+```sh
+harness-deck alert inbox            # JSON; marks them picked up
+harness-deck alert inbox --peek     # look without marking
+```
+
+Act on them, then report back with `alert note` or `alert resolve`. If you run
+on a schedule, make `alert inbox` the first step of every run. MCP clients use
+`raise_alert`, `check_alerts`, `note_alert`, `resolve_alert` and `list_alerts`
+instead. The full rules are in `CONTRACT.md` under "Alerts".
+
 ## Getting unstuck
 
 - `harness-deck validate <file>` — strict schema check.

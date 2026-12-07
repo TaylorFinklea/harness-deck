@@ -19,6 +19,7 @@ import (
 	"time"
 
 	harnessdeck "github.com/TaylorFinklea/harness-deck"
+	"github.com/TaylorFinklea/harness-deck/internal/alerts"
 	"github.com/TaylorFinklea/harness-deck/internal/assets"
 	"github.com/TaylorFinklea/harness-deck/internal/beads"
 	"github.com/TaylorFinklea/harness-deck/internal/config"
@@ -84,6 +85,15 @@ type Server struct {
 	// setAgentSnapshot writes it; handleAgents reads it.
 	agentsSnap agentSnapshot
 
+	// alerts is the Alerts view's store (always on: it is just files), and
+	// fixers starts configured fixer agents on instructions (nil when no
+	// fixers are configured).
+	alerts *alerts.Store
+	fixers *alerts.Runner
+
+	// testAlertNotifyFn, when non-nil, replaces the push/fan-out for alerts.
+	testAlertNotifyFn func(alerts.Alert)
+
 	// testNotifyFn, when non-nil, is called once per new-ask notification
 	// instead of (in addition to) the real push/fanout path. Tests use this
 	// seam to count notification fires without needing real VAPID keys.
@@ -138,6 +148,7 @@ func New(cfg config.Config) (*Server, error) {
 
 	s := &Server{cfg: cfg, store: st, projects: pm, renderer: renderer, shell: shell, hub: newHub(), pushKeys: keys, subs: subs, docCache: map[string]docCacheEntry{}}
 	s.store.Scan(s.enabledRoots())
+	s.initAlerts()
 
 	// Footer usage monitors (CodexBar-style). nil when no providers configured.
 	s.usage = usage.NewMonitor(usage.Build(usage.Options{
@@ -175,6 +186,11 @@ func New(cfg config.Config) (*Server, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.handleShell)
 	mux.HandleFunc("GET /agents", s.handleShell) // push notification URL → agents view
+	mux.HandleFunc("GET /alerts", s.handleShell) // push notification URL → alerts view
+	mux.HandleFunc("GET /api/alerts", s.handleAlerts)
+	mux.HandleFunc("POST /api/alerts", s.handleAlertRaise)
+	mux.HandleFunc("POST /api/alerts/{project}/{id}", s.handleAlertChange)
+	mux.HandleFunc("GET /api/alerts/{project}/{id}/log", s.handleAlertLog)
 	mux.HandleFunc("GET /api/reports", s.handleReports)
 	mux.HandleFunc("GET /api/projects", s.handleProjects)
 	mux.HandleFunc("POST /api/projects/toggle", s.handleProjectToggle)
@@ -267,6 +283,7 @@ func (s *Server) Serve() error {
 	s.usage.Start(context.Background())
 	s.beadsMonitor.Start(context.Background()) // nil-safe
 	go s.watch(pollInterval)
+	go s.watchAlerts(pollInterval)
 	if s.agents != nil {
 		agentInterval := time.Duration(s.cfg.Agents.RefreshSec) * time.Second
 		if agentInterval <= 0 {

@@ -1487,3 +1487,17 @@ Cloudflare follow-ups (carried over from harnessdeck-site, still open):
 SSL/TLS mode **Full** (not Full (strict): with the proxy on, GitHub serves the
 `*.github.io` cert, which doesn't match the custom hostname) and
 **Always Use HTTPS**.
+
+## 2026-12-07 — Alerts: mailbox plus doorbells, fixers from config only
+
+Alerts get their own store and view rather than riding on reports: they
+persist, repeat (dedupe by `key`, bump `count`), and end on resolve. Replies
+reach agents through a durable per-alert mailbox (`delivered_seq` cursor)
+because most agents that raise alerts (cron jobs, scheduled tasks) are gone
+when the user replies; a webhook into the agent has nothing listening. Session
+hooks, scheduled `alert inbox` calls and herdr pane typing only shorten the
+wait. Fixers (the user chose them for v1) are argv commands from config.json
+only: letting an alert name its command would give every alert writer code
+execution. User actions carry a client `request_id` so phone retries are
+no-ops (same failure mode as the herdr answer double-send). Claude Code
+channels are deferred while custom channels need a development flag.

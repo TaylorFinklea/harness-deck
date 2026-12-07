@@ -54,6 +54,8 @@ func main() {
 		cmdContract(os.Args[2:])
 	case "mcp":
 		cmdMCP(os.Args[2:])
+	case "alert", "alerts":
+		cmdAlert(os.Args[2:])
 	case "version", "-v", "--version":
 		cmdVersion()
 	case "-h", "--help", "help":
@@ -77,6 +79,7 @@ usage:
   harness-deck register <path>               add a project root to the config
   harness-deck contract [--publishing]       print the embedded report contract
   harness-deck mcp                           start a stdio MCP server (optional)
+  harness-deck alert <raise|inbox|note|resolve|list>  raise and work alerts
   harness-deck vapid                         generate the VAPID keypair for push
   harness-deck cert [host] [--renew]         get a Tailscale HTTPS cert + update config
   harness-deck doctor [--json]               preflight checks with concrete fixes
