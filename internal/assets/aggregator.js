@@ -55,6 +55,9 @@
   // Last delivery notice per card, so a live re-render doesn't hide it.
   // { text, unconfirmed } where unconfirmed offers "send again anyway".
   var agentNotices = {};
+  // Drafts with an answer request in flight. Kept outside the DOM because a
+  // live re-render rebuilds the card (and its buttons) mid-request.
+  var agentInflight = {};
   function newAnswerId() {
     if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
     // randomUUID needs a secure context; plain-HTTP LAN phones don't have one.
@@ -849,11 +852,30 @@
     var text = (input ? input.value : '').trim();
     if (!text || !input) return;
     var draftId = agentDraftId(input);
+    // One request per card at a time: a re-rendered card's fresh buttons
+    // must not start a second (possibly forced) send while one is pending.
+    if (agentInflight[draftId]) return;
+    agentInflight[draftId] = true;
     if (force || !agentAnswerIds[draftId]) agentAnswerIds[draftId] = newAnswerId();
     var id = agentAnswerIds[draftId];
+    // The card may have been rebuilt since the tap: act on the live one.
+    function liveCard() {
+      var inputs = document.querySelectorAll('.agent-answer-input');
+      for (var i = 0; i < inputs.length; i++) {
+        if (agentDraftId(inputs[i]) === draftId) return inputs[i].closest('.agent-card');
+      }
+      return null;
+    }
+    function enable() {
+      delete agentInflight[draftId];
+      var c = liveCard();
+      if (!c) return;
+      c.querySelectorAll('.agent-send-btn, .agent-force-btn').forEach(function (b) { b.disabled = false; });
+    }
     function notice(msg, unconfirmed) {
       agentNotices[draftId] = { text: msg, unconfirmed: !!unconfirmed };
-      var n = card.querySelector('.agent-notice');
+      var c = liveCard();
+      var n = c && c.querySelector('.agent-notice');
       if (!n) return;
       n.textContent = msg;
       n.style.display = '';
@@ -870,23 +892,25 @@
       body: JSON.stringify({ text: text, id: id, force: !!force })
     }).then(function (r) {
       if (r.status === 409) {
+        delete agentInflight[draftId];
         delete agentAnswerIds[draftId];
         notice('agent already moved on — refreshing…');
         setTimeout(refreshAgents, 0);
         return;
       }
       if (r.status === 202) {
-        if (sendBtn) sendBtn.disabled = false;
         notice('may already be delivered — check the agent before sending again. ', true);
+        enable();
         return;
       }
       if (!r.ok) {
-        if (sendBtn) sendBtn.disabled = false;
+        enable();
         // Surface the server's reason (e.g. a rejected answer) as text.
         return r.text().then(function (msg) {
           notice('not sent: ' + (msg || ('HTTP ' + r.status)).trim());
         });
       }
+      delete agentInflight[draftId];
       delete agentDrafts[draftId];
       delete agentAnswerIds[draftId];
       notice('sent — waiting for the agent to resume…');
@@ -894,7 +918,7 @@
     }).catch(function () {
       // No reply: the answer may or may not have landed. Keep the id, so
       // tapping Send again is safe and won't type it twice.
-      if (sendBtn) sendBtn.disabled = false;
+      enable();
       notice('no reply from the server — tap Send to retry (it won\'t be sent twice)');
     });
   }
@@ -952,15 +976,18 @@
         class: 'agent-send-btn',
         data: { key: key }
       }, ['Send']);
+      if (agentInflight[draftId]) qSend.disabled = true;
       var saved = agentNotices[draftId];
       var qNotice = el('div', { class: 'agent-notice', style: saved ? '' : 'display:none' },
         saved ? [saved.text] : []);
       if (saved && saved.unconfirmed) {
-        qNotice.appendChild(el('button', {
+        var qForce = el('button', {
           type: 'button',
           class: 'agent-force-btn',
           data: { key: key }
-        }, ['send again anyway']));
+        }, ['send again anyway']);
+        if (agentInflight[draftId]) qForce.disabled = true;
+        qNotice.appendChild(qForce);
       }
 
       return el('div', { class: 'agent-card', data: { key: key } }, [
