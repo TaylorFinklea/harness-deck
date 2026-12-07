@@ -171,12 +171,10 @@ func (s *Server) tickAgents(parent context.Context, prev agentState) agentState 
 	for k := range s.takeAnswered() {
 		pending[k] = 0
 	}
-	blockedNow := map[string]bool{}
-	for _, a := range agents {
-		if a.Blocked() {
-			blockedNow[a.Key()] = true
-		}
-	}
+	blockedNow := blockedSet(agents)
+	// An answer whose delivery was unconfirmed is settled once its pane is
+	// seen not blocked, so it is never resent and the next block is free.
+	s.answers.settle(blockedNow)
 	held := map[string]bool{}  // answered, still reported blocked: hide for now
 	stale := map[string]bool{} // answered entries to forget from the baseline
 	for k, n := range pending {
@@ -349,13 +347,29 @@ func (s *Server) handleAgents(w http.ResponseWriter, _ *http.Request) {
 }
 
 // handleAgentAnswer handles POST /api/agents/{key}/answer.
-// Body: { "text": "…" }. It re-checks the agent's live status before
-// delivering so a stale answer never gets sent into an active session.
+// Body: { "text": "…", "id": "…", "force": false }. It re-checks the agent's
+// live status before delivering so a stale answer never gets sent into an
+// active session.
 //
-// 400 — missing or empty text.
-// 409 — agent not found in herdr's current list, or no longer blocked.
-// 503 — agents feature disabled (s.agents is nil).
-// 200 — answer delivered; broadcasts SSE "agents" / "answered".
+// id is a client-minted answer id (see answerLedger). A retry with the same id
+// is answered from the record and never typed into the pane a second time.
+// Without an id (an older client) only the per-pane unconfirmed guard applies.
+// force skips that guard: the user has looked and chosen to send again.
+//
+// 400 — missing, empty, or malformed text or id.
+// 409 — agent not found in herdr's current list, or no longer blocked, or the
+//
+//	id was already used for another agent.
+//
+// 503 — agents feature disabled (s.agents is nil), or herdr unreachable.
+// 202 — {"status":"unconfirmed"}: herdr reported an error after a send (or an
+//
+//	earlier answer to this pane is still unconfirmed) and the pane still looks
+//	blocked, so the answer may or may not have landed. Nothing was resent.
+//
+// 200 — {"ok":true,"status":"delivered"}; "duplicate":true when the id was
+//
+//	already delivered. Broadcasts SSE "agents" / "answered" on a new delivery.
 func (s *Server) handleAgentAnswer(w http.ResponseWriter, r *http.Request) {
 	if s.agents == nil {
 		http.Error(w, "agents feature disabled", http.StatusServiceUnavailable)
@@ -364,7 +378,9 @@ func (s *Server) handleAgentAnswer(w http.ResponseWriter, r *http.Request) {
 	key := r.PathValue("key")
 
 	var body struct {
-		Text string `json:"text"`
+		Text  string `json:"text"`
+		ID    string `json:"id"`
+		Force bool   `json:"force"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "bad request body: "+err.Error(), http.StatusBadRequest)
@@ -376,6 +392,19 @@ func (s *Server) handleAgentAnswer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, msg, http.StatusBadRequest)
 		return
 	}
+	if body.ID != "" && !validAnswerID(body.ID) {
+		http.Error(w, "answer id must be 1-64 characters of [A-Za-z0-9_-]", http.StatusBadRequest)
+		return
+	}
+
+	// One answer attempt at a time, so a double tap can't pass the checks
+	// twice before either attempt is recorded.
+	s.answers.serial.Lock()
+	defer s.answers.serial.Unlock()
+
+	if done, ok := s.answerFromRecord(w, key, body.ID); done || !ok {
+		return
+	}
 
 	// Re-check live status before delivering to avoid sending stale answers.
 	ctx, cancel := context.WithTimeout(r.Context(), herdrCallTimeout)
@@ -385,6 +414,12 @@ func (s *Server) handleAgentAnswer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "herdr unavailable: "+err.Error(), http.StatusServiceUnavailable)
 		return
 	}
+	s.answers.settle(blockedSet(agents))
+	// The pane may have moved on since an unconfirmed attempt with this id.
+	if done, ok := s.answerFromRecord(w, key, body.ID); done || !ok {
+		return
+	}
+
 	var target *herdr.Agent
 	for i := range agents {
 		if agents[i].Key() == key {
@@ -393,24 +428,92 @@ func (s *Server) handleAgentAnswer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if target == nil || !target.Blocked() {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusConflict)
-		_, _ = w.Write([]byte(`{"error":"agent no longer blocked"}`))
+		writeJSONStatus(w, http.StatusConflict, map[string]any{"error": "agent no longer blocked"})
 		return
+	}
+
+	if !body.Force {
+		if _, unsure := s.answers.pending(key); unsure {
+			writeJSONStatus(w, http.StatusAccepted, map[string]any{
+				"status": "unconfirmed",
+				"error":  "an earlier answer to this agent may already have been delivered",
+			})
+			return
+		}
 	}
 
 	if err := s.agents.Send(ctx, key, body.Text); err != nil {
-		http.Error(w, "herdr send failed: "+err.Error(), http.StatusInternalServerError)
+		// The text may have been typed before the error. If the pane has
+		// already moved on, it was; otherwise say so honestly and never
+		// resend on a retry.
+		vctx, vcancel := context.WithTimeout(context.Background(), answerVerifyTimeout)
+		defer vcancel()
+		if after, lerr := s.agents.List(vctx); lerr == nil && !blockedSet(after)[key] {
+			s.answerDelivered(w, key, body.ID, false)
+			return
+		}
+		log.Printf("harness-deck: herdr send %s: %v (delivery unconfirmed)", key, err)
+		s.answers.record(body.ID, key, answerUnconfirmed, time.Now())
+		writeJSONStatus(w, http.StatusAccepted, map[string]any{
+			"status": "unconfirmed",
+			"error":  "herdr send failed: " + err.Error(),
+		})
 		return
 	}
+	s.answerDelivered(w, key, body.ID, false)
+}
 
+// answerVerifyTimeout bounds the status check after a failed send. It runs on
+// a fresh context because the request's own may be the one that timed out.
+const answerVerifyTimeout = 5 * time.Second
+
+// answerFromRecord answers a retry of a known id from the ledger. done reports
+// that a response was written; ok=false means the id is unusable (also
+// written). Both false-done/true-ok mean "carry on".
+func (s *Server) answerFromRecord(w http.ResponseWriter, key, id string) (done, ok bool) {
+	if id == "" {
+		return false, true
+	}
+	rec, known := s.answers.lookup(id)
+	if !known {
+		return false, true
+	}
+	if rec.key != key {
+		writeJSONStatus(w, http.StatusConflict, map[string]any{"error": "answer id was used for another agent"})
+		return true, false
+	}
+	if rec.state == answerDelivered {
+		writeJSONStatus(w, http.StatusOK, map[string]any{"ok": true, "status": "delivered", "duplicate": true})
+		return true, true
+	}
+	return false, true
+}
+
+// answerDelivered records a delivery and tells open views about it.
+func (s *Server) answerDelivered(w http.ResponseWriter, key, id string, duplicate bool) {
+	s.answers.record(id, key, answerDelivered, time.Now())
 	s.markAnswered(key)
 	if s.hub != nil {
 		s.hub.broadcastEvent("agents", "answered")
 	}
+	writeJSONStatus(w, http.StatusOK, map[string]any{"ok": true, "status": "delivered", "duplicate": duplicate})
+}
 
+// blockedSet returns the keys of the agents herdr reports as blocked.
+func blockedSet(agents []herdr.Agent) map[string]bool {
+	m := map[string]bool{}
+	for _, a := range agents {
+		if a.Blocked() {
+			m[a.Key()] = true
+		}
+	}
+	return m
+}
+
+func writeJSONStatus(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write([]byte(`{"ok":true}`))
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
 }
 
 // notifyBlockedAgent fires on a newly-blocked agent: fires the test seam
