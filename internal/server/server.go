@@ -84,6 +84,8 @@ type Server struct {
 	// agentsSnap is the latest agent snapshot served by GET /api/agents.
 	// setAgentSnapshot writes it; handleAgents reads it.
 	agentsSnap agentSnapshot
+	// answers makes phone answers idempotent (see answerLedger).
+	answers answerLedger
 
 	// alerts is the Alerts view's store (always on: it is just files), and
 	// fixers starts configured fixer agents on instructions (nil when no

@@ -739,6 +739,17 @@
 .al-resolved-list { margin-top: 14px; }
 .al-resolved-list > summary { cursor: pointer; color: var(--tn-comment); font-size: 12px; padding: 6px 4px; }
 .al-card.al-resolved, .al-card.al-resolved .al-title { opacity: .85; }
+
+.agent-force-btn {
+  margin-left: 4px;
+  padding: 2px 8px;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  cursor: pointer;
+}
 /* --- backlog view (beads/bd Backlog) --- */
 .bk-card { margin-bottom: 14px; }
 .bk-strip { display: flex; flex-wrap: wrap; gap: 14px; align-items: baseline; margin-bottom: 10px; }

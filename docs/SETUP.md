@@ -444,6 +444,14 @@ single line: newlines and other control characters, a leading `-`, and anything
 over 4 KB are refused with the reason shown on the card. The `agents` tab only
 appears when the feature is enabled and herdr was found at startup.
 
+An answer is never typed twice. Each Send carries an answer id that the card
+reuses on a retry, so a lost reply or a double tap is answered from the
+server's record. If herdr errors after a send (for example its 10s timeout)
+and the agent still looks blocked, the card says **may already be delivered**
+instead of "failed", and offers **send again anyway** for when you've checked
+the agent and the answer didn't land. Check the delivery rules with
+`go test ./internal/server -run 'TestAnswerDeliveryEval|TestAnswerDoubleTap' -v`.
+
 ### Verify
 
 ```sh

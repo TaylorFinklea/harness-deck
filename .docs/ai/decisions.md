@@ -1501,3 +1501,29 @@ only: letting an alert name its command would give every alert writer code
 execution. User actions carry a client `request_id` so phone retries are
 no-ops (same failure mode as the herdr answer double-send). Claude Code
 channels are deferred while custom channels need a development flag.
+
+## 2026-12-07 — Phone answers are idempotent (answer ids + "unconfirmed")
+
+Context: `herdr pane run` types the answer and only then returns. An error or
+the 10s timeout after typing gave the phone a 500; the pane kept reporting
+blocked for a tick, and only a *successful* send held it out of the inbox, so
+tapping Send again typed the answer a second time. A dropped HTTP reply did
+the same. Reproduced in `internal/server/answer_eval_test.go` against the old
+handler: 2 and 3 copies typed.
+
+Decision: the client mints an answer id per card episode and reuses it on
+every retry; `answerLedger` (server memory, 15-min TTL) records delivered and
+unconfirmed ids. A known delivered id gets 200 `duplicate` with no send. A
+send error is checked against a fresh `List`: pane no longer blocked →
+delivered; otherwise 202 `unconfirmed`, and every further answer to that pane
+(any id) gets 202 without sending until the pane is seen not blocked (the
+watcher settles it each tick) or the user taps **send again anyway**
+(`force`, fresh id). Answers are serialized so a double tap can't race.
+
+Rejected: matching the answer against pane text to detect delivery (fuzzy,
+and the prompt can redraw); a persistent ledger (a retry comes within
+seconds; a restart losing it only drops back to the old behaviour). Inspired
+by a suggestion to borrow Mini-Frontier-Lab's "grade the end state, not the
+prose" idea: the eval grades what reached the simulated terminal plus the
+status the phone was told, with one reference case and failing variants.
+

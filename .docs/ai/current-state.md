@@ -15,6 +15,17 @@ _Loop state only. Shipped-work history → roadmap.md; rationale → decisions.m
 - Still human-gated: a real `claude -p` fixer and a real session hook on the
   user's Mac, then release.
 
+## 2026-12-07 — phone answers can't be typed twice (branch `claude/project-thread-yomh24`)
+
+- Answer ids + 202 "unconfirmed" on the herdr answer path (decisions.md
+  2026-12-07). Eval: `go test ./internal/server -run
+  'TestAnswerDeliveryEval|TestAnswerDoubleTap' -v` (fails on the old handler).
+- Verified: `go test ./...` + `-race` on server green; Playwright phone run
+  against a fake herdr that types then times out: card shows "may already be
+  delivered", retry types nothing, card clears; force path and happy path OK.
+- Next: design an agent publishing eval with Taylor (they want to co-design
+  it to learn eval-making).
+
 ## 2026-12-05 — herdr mobile inbox merged up to main (PR open)
 
 - Branch `claude/project-thread-tcp1z0` = `feat/herdr-mobile-inbox` + a merge
