@@ -33,6 +33,13 @@ The projects view auto-discovers every project under your `scan_roots` (e.g.
 reports published with `kind: "roadmap"`. A "tracked
 projects" panel lets you uncheck the ones you don't care to follow:
 
+A project with a `.docs/ai/STATUS.md` also gets a status board: lanes of
+phase cards (done, now, next, later, frozen), what needs you, what was
+recently delivered, and what is not verified. The file is plain Markdown in a
+strict format (at most 60 lines, six bullets a card, 120 characters a line):
+`hdeck status new` prints a starter and `hdeck status check`
+validates it with the same parser the board uses.
+
 ![The harness-deck projects view](docs/screenshots/projects.png)
 
 ## Status

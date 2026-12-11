@@ -542,6 +542,113 @@
     ]);
   }
 
+  /* --- status board (STATUS.md) ---
+     The server parses each project's .docs/ai/STATUS.md with the same
+     strict parser `hdeck status check` uses and sends the board, any format
+     problems, and whether the repository has moved on since the board's
+     "as of" date. Nothing here guesses: a file with problems shows its
+     problems and source, never a partial board. */
+  /* statusAge compares calendar dates, not elapsed milliseconds, so a
+     daylight-saving change never shifts the label, and a date ahead of
+     today is called out instead of reading as "today". */
+  function statusAge(asOf) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(asOf || '');
+    if (!m) return '';
+    var now = new Date();
+    var then = Date.UTC(+m[1], +m[2] - 1, +m[3]);
+    var today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    var n = Math.round((today - then) / 86400000);
+    if (n < 0) return 'dated ahead of today';
+    if (n === 0) return 'today';
+    if (n === 1) return 'yesterday';
+    return n + ' days ago';
+  }
+
+  function statusCard(c) {
+    var kids = [el('div', { class: 'sb-card-head' }, [
+      el('span', { class: 'sb-dot', 'aria-hidden': 'true' }),
+      el('span', { class: 'sb-card-title', text: c.title }),
+      el('span', { class: 'sb-state', text: c.state })
+    ])];
+    if ((c.items || []).length) {
+      kids.push(el('ul', { class: 'sb-items' }, c.items.map(function (t) { return el('li', { text: t }); })));
+    }
+    if (c.note) kids.push(el('div', { class: 'sb-note', text: c.note }));
+    return el('div', { class: 'sb-card sb-' + c.state }, kids);
+  }
+
+  function statusList(title, cls, rows) {
+    return el('div', { class: 'sb-list ' + cls }, [
+      el('div', { class: 'sb-lane-name', text: title }),
+      el('ul', { class: 'sb-items' }, rows)
+    ]);
+  }
+
+  function statusBoard(st) {
+    var b = st.board || {};
+    var meta = [];
+    if (b.as_of) meta.push(el('span', { class: 'sb-asof', text: 'as of ' + b.as_of + ' · ' + statusAge(b.as_of) }));
+    if (st.stale) meta.push(el('span', { class: 'sb-flag warn', text: 'repository changed since · last activity ' + st.last_commit }));
+    var problems = st.problems || [];
+    if (problems.length) {
+      meta.push(el('span', { class: 'sb-flag err', text: 'STATUS.md is invalid' }));
+      return el('div', { class: 'status-board' }, [
+        el('div', { class: 'sb-meta' }, meta),
+        el('ul', { class: 'sb-problems' }, problems.map(function (pr) {
+          return el('li', { text: 'line ' + pr.line + ': ' + pr.message });
+        })),
+        el('pre', { class: 'sb-raw', text: st.raw || '' })
+      ]);
+    }
+    var kids = [el('div', { class: 'sb-meta' }, meta)];
+    (b.lanes || []).forEach(function (lane) {
+      kids.push(el('div', { class: 'sb-lane-name', text: lane.name }));
+      kids.push(el('div', { class: 'sb-cards' }, (lane.cards || []).map(statusCard)));
+    });
+    var lists = [];
+    if ((b.needs_you || []).length) {
+      lists.push(statusList('needs you', 'sb-needs', b.needs_you.map(function (t) { return el('li', { text: t }); })));
+    }
+    if ((b.delivered || []).length) {
+      lists.push(statusList('recently delivered', 'sb-delivered', b.delivered.map(function (d) {
+        return el('li', null, [el('span', { class: 'sb-date', text: d.date }), ' ' + d.text]);
+      })));
+    }
+    if ((b.not_verified || []).length) {
+      lists.push(statusList('not verified', 'sb-unverified', b.not_verified.map(function (t) { return el('li', { text: t }); })));
+    }
+    if (lists.length) kids.push(el('div', { class: 'sb-lists' }, lists));
+    return el('div', { class: 'status-board' }, kids);
+  }
+
+  /* statusOverview — one row per project that has a STATUS.md: what is in
+     progress now, how many things wait on the user, and whether the board
+     can be trusted (stale or invalid). */
+  function statusOverview(projects) {
+    var withStatus = projects.filter(function (p) { return p.status; });
+    if (!withStatus.length) return null;
+    var rows = withStatus.map(function (p) {
+      var st = p.status, b = st.board || {};
+      var invalid = (st.problems || []).length > 0;
+      var now = [];
+      (b.lanes || []).forEach(function (lane) {
+        (lane.cards || []).forEach(function (c) { if (c.state === 'now') now.push(c.title); });
+      });
+      var flags = [];
+      var needs = (b.needs_you || []).length;
+      if (invalid) flags.push(el('span', { class: 'sb-flag err', text: 'invalid' }));
+      if (!invalid && needs) flags.push(el('span', { class: 'sb-flag needs', text: 'needs you · ' + needs }));
+      if (st.stale) flags.push(el('span', { class: 'sb-flag warn', text: 'stale' }));
+      return el('div', { class: 'sb-row' }, [
+        el('span', { class: 'sb-row-name', text: p.project }),
+        el('span', { class: 'sb-row-now' + (now.length ? '' : ' none'), text: invalid ? '—' : (now.length ? now.join(' · ') : 'nothing in progress') }),
+        el('span', { class: 'sb-row-flags' }, flags),
+        el('span', { class: 'sb-row-age', text: b.as_of ? statusAge(b.as_of) : '' })
+      ]);
+    });
+    return panel('roadmaps', pill(withStatus.length + ' of ' + projects.length + ' with a status board'), rows);
+  }
+
   function viewProjects() {
     var discovered = data.discovered || [];
     var projects = data.projects || [];
@@ -586,6 +693,9 @@
     }
     nodes.push(el('section', { class: 'panel', 'data-vim-section': '' }, panelKids));
 
+    var overview = statusOverview(projects);
+    if (overview) nodes.push(overview);
+
     /* one panel per visible project — current-state above roadmap */
     if (!projects.length) {
       var msg = discovered.length
@@ -599,6 +709,7 @@
     }
     projects.forEach(function (p) {
       var body = [];
+      if (p.status) body.push(statusBoard(p.status));
       if (p.has_state) {
         var stateKey = p.project + '\x00current state';
         var stateCollapsed = !!collapsedSecs[stateKey];
@@ -627,7 +738,7 @@
           body.push(el('div', { class: 'roadmap-md' }, htmlToNodes(p.roadmap_html)));
         }
       }
-      if (!p.has_state && !p.has_roadmap) {
+      if (!p.status && !p.has_state && !p.has_roadmap) {
         body.push(emptyState(['no ', el('code', { text: '.docs/ai' }),
           ' docs for this project']));
       }

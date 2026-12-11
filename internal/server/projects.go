@@ -2,8 +2,8 @@ package server
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"sort"
 	"time"
@@ -33,11 +33,12 @@ type historyRun struct {
 	Responses []respond.Response `json:"responses"`
 }
 
-// projectView is one tracked project as the dashboard shows it: its rendered
-// .docs/ai docs plus any reports it published with kind "roadmap" (the plan)
+// projectView is one tracked project as the dashboard shows it: its status
+// board (STATUS.md), its rendered .docs/ai docs, plus any reports it published with kind "roadmap" (the plan)
 // and the full timeline of every run for the project (the history).
 type projectView struct {
 	Project          string        `json:"project"`
+	Status           *statusView   `json:"status,omitempty"`   // parsed STATUS.md, nil when absent
 	CurrentStateHTML string        `json:"current_state_html"` // rendered current-state.md
 	HasState         bool          `json:"has_state"`
 	RoadmapHTML      string        `json:"roadmap_html"` // rendered roadmap.md
@@ -47,34 +48,40 @@ type projectView struct {
 	HistoryTotal     int           `json:"history_total"` // total runs before the cap
 }
 
-// docCacheEntry is one rendered project markdown file, memoized by mtime.
+// maxDocBytes bounds how much of a project markdown file is read and rendered.
+const maxDocBytes = 1 << 20
+
+// docCacheEntry is one rendered project markdown file, memoized by mtime and
+// size.
 type docCacheEntry struct {
 	mod  time.Time
+	size int64
 	html string
 }
 
-// renderDoc returns the rendered HTML of a project markdown file, reusing the
-// cached render when the file's mtime is unchanged. ok is false when the file
-// is absent or unreadable.
-func (s *Server) renderDoc(path string) (string, bool) {
-	// Stat under the lock so the mtime stored in the cache always matches the
-	// content read below — no TOCTOU window where a concurrent write leaves a
-	// pre-write mtime keying post-write content (a permanently-missing slot).
+// renderDoc returns the rendered HTML of a .docs/ai markdown file in the
+// project at root, reusing the cached render while the file's mtime and size
+// are unchanged. ok is false when the file is absent, unreadable, or not a
+// plain file inside the project (see openProjectFile). The key is the file's
+// path, which pruneDocCache matches against the paths shown.
+func (s *Server) renderDoc(root, name string) (string, bool) {
 	s.docMu.Lock()
 	defer s.docMu.Unlock()
-	fi, err := os.Stat(path)
-	if err != nil {
+	f, fi, ok := openProjectFile(root, filepath.Join(".docs", "ai", name))
+	if !ok {
 		return "", false
 	}
-	if c, ok := s.docCache[path]; ok && c.mod.Equal(fi.ModTime()) {
+	defer f.Close()
+	path := filepath.Join(root, ".docs", "ai", name)
+	if c, ok := s.docCache[path]; ok && c.mod.Equal(fi.ModTime()) && c.size == fi.Size() {
 		return c.html, true
 	}
-	data, err := os.ReadFile(path)
+	data, err := io.ReadAll(io.LimitReader(f, maxDocBytes))
 	if err != nil {
 		return "", false
 	}
 	html := string(render.Markdown(string(data)))
-	s.docCache[path] = docCacheEntry{mod: fi.ModTime(), html: html}
+	s.docCache[path] = docCacheEntry{mod: fi.ModTime(), size: fi.Size(), html: html}
 	return html, true
 }
 
@@ -113,8 +120,10 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 	}
 
 	discovered := s.projects.Discovered()
-	known := map[string]bool{}      // every discovered name, hidden or not
-	activeDocs := map[string]bool{} // doc paths rendered this request (for cache pruning)
+	known := map[string]bool{}       // every discovered name, hidden or not
+	activeDocs := map[string]bool{}  // doc paths rendered this request (for cache pruning)
+	activeRoots := map[string]bool{} // project roots shown this request (for status cache pruning)
+	now := time.Now()
 	views := []projectView{}
 	for _, p := range discovered {
 		known[p.Name] = true
@@ -128,22 +137,25 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 			History:      hist,
 			HistoryTotal: total,
 		}
+		activeRoots[p.Path] = true
+		pv.Status = s.projectStatus(p.Path, now)
 		aiDir := filepath.Join(p.Path, ".docs", "ai")
 		csPath := filepath.Join(aiDir, "current-state.md")
 		rmPath := filepath.Join(aiDir, "roadmap.md")
 		activeDocs[csPath] = true
 		activeDocs[rmPath] = true
-		if html, ok := s.renderDoc(csPath); ok {
+		if html, ok := s.renderDoc(p.Path, "current-state.md"); ok {
 			pv.HasState = true
 			pv.CurrentStateHTML = html
 		}
-		if html, ok := s.renderDoc(rmPath); ok {
+		if html, ok := s.renderDoc(p.Path, "roadmap.md"); ok {
 			pv.HasRoadmap = true
 			pv.RoadmapHTML = html
 		}
 		views = append(views, pv)
 	}
 	s.pruneDocCache(activeDocs)
+	s.pruneStatusCache(activeRoots)
 	// Projects seen only through reports (e.g. a central-dir report whose
 	// project has no discovered root) still get an entry — but a discovered
 	// project the user hid stays hidden. The history needs the full report

@@ -195,6 +195,16 @@ starting point:
   holding one of the `project_markers` paths — default `.docs/ai` — plus
   explicit `projects`); persists which ones the user hid in an app-owned
   `projects.json`; new projects default to enabled.
+- **`status`** — the strict parser for a project's `.docs/ai/STATUS.md`
+  roadmap file (format in the package doc). It is the one definition of a
+  valid file: `hdeck status check` and the projects view's status board both
+  call `Parse`, so "valid" and "renders" cannot disagree. Anything outside
+  the grammar is a line-numbered problem, never a guess; the view then shows
+  the problems and the source instead of a partial board. Wired in
+  `server/status.go`, which opens the file through `os.Root` (never outside
+  the project) and flags a board whose repository moved more than a week
+  after its "As of" date. That check reads the timestamp of `.git/logs/HEAD`
+  and never runs git: a project's git config can name programs to execute.
 - **`usage`** — opt-in footer usage monitors. `Build`'s switch is the list of
   valid provider ids; `UnknownProviders` (pinned to it by test) is what lets
   `doctor` name a typo instead of silently ignoring it.
