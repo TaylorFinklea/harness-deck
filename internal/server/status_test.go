@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -331,5 +332,72 @@ func TestProjectsViewRefusesHardLinkedStatus(t *testing.T) {
 	}
 	if _, body := get(t, s.Handler(), "/api/projects"); strings.Contains(body, "linked text") {
 		t.Fatalf("hard-linked STATUS.md leaked into the response")
+	}
+}
+
+func TestProjectsViewNeverFollowsLinkedDocs(t *testing.T) {
+	isolateState(t)
+	gitDir := t.TempDir()
+	secret := filepath.Join(t.TempDir(), "secret.txt")
+	if err := os.WriteFile(secret, []byte("outside doc text"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mkAIDoc(t, gitDir, "sneaky", "decisions.md", "# Decisions")
+	aiDir := filepath.Join(gitDir, "sneaky", ".docs", "ai")
+	for _, name := range []string{"current-state.md", "roadmap.md"} {
+		if err := os.Symlink(secret, filepath.Join(aiDir, name)); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	}
+
+	s, err := New(config.Config{CentralDir: t.TempDir(), ScanRoots: []string{gitDir}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	_, body := get(t, s.Handler(), "/api/projects")
+	if strings.Contains(body, "outside doc text") {
+		t.Fatalf("a linked current-state.md or roadmap.md leaked into the response")
+	}
+	var got projectsResponse
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatal(err)
+	}
+	if p := got.Projects[0]; p.HasState || p.HasRoadmap {
+		t.Errorf("linked docs were shown: has_state=%v has_roadmap=%v", p.HasState, p.HasRoadmap)
+	}
+}
+
+func TestProjectsViewIgnoresFIFOAndHardLinkedDocs(t *testing.T) {
+	isolateState(t)
+	gitDir := t.TempDir()
+	mkAIDoc(t, gitDir, "odd", "decisions.md", "# Decisions")
+	aiDir := filepath.Join(gitDir, "odd", ".docs", "ai")
+	if err := syscall.Mkfifo(filepath.Join(aiDir, "roadmap.md"), 0o644); err != nil {
+		t.Skipf("FIFOs unavailable: %v", err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(aiDir, "STATUS.md"), 0o644); err != nil {
+		t.Skipf("FIFOs unavailable: %v", err)
+	}
+	secret := filepath.Join(gitDir, "secret.txt")
+	if err := os.WriteFile(secret, []byte("hard linked doc text"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(secret, filepath.Join(aiDir, "current-state.md")); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+
+	s, err := New(config.Config{CentralDir: t.TempDir(), ScanRoots: []string{gitDir}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	done := make(chan string, 1)
+	go func() { _, body := get(t, s.Handler(), "/api/projects"); done <- body }()
+	select {
+	case body := <-done:
+		if strings.Contains(body, "hard linked doc text") {
+			t.Fatalf("a hard-linked current-state.md leaked into the response")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("/api/projects hung on a FIFO")
 	}
 }

@@ -93,34 +93,38 @@ func TestProjectsHistoryAtExactCap(t *testing.T) {
 // while the file's mtime is unchanged and re-renders once it changes.
 func TestRenderDocCachesByMtime(t *testing.T) {
 	s := newTestServerFull(t, config.Config{CentralDir: t.TempDir()})
-	path := filepath.Join(t.TempDir(), "roadmap.md")
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".docs", "ai"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, ".docs", "ai", "roadmap.md")
 	base := time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
 
 	mustWrite(t, path, "# First")
 	mustChtimes(t, path, base)
-	first, ok := s.renderDoc(path)
+	first, ok := s.renderDoc(root, "roadmap.md")
 	if !ok || !containsStr(first, "First") {
 		t.Fatalf("first render = %q ok=%v", first, ok)
 	}
 
-	// Overwrite the content but pin mtime back: a cache hit must serve the
-	// OLD render (proving it didn't re-read the file).
-	mustWrite(t, path, "# Second")
+	// Overwrite with same-size content and pin mtime back: a cache hit must
+	// serve the OLD render (proving it didn't re-read the file).
+	mustWrite(t, path, "# Other")
 	mustChtimes(t, path, base)
-	cached, _ := s.renderDoc(path)
+	cached, _ := s.renderDoc(root, "roadmap.md")
 	if cached != first {
 		t.Errorf("mtime unchanged should hit cache; got %q want %q", cached, first)
 	}
 
 	// Advance mtime: the cache must invalidate and pick up the new content.
 	mustChtimes(t, path, base.Add(time.Second))
-	fresh, _ := s.renderDoc(path)
-	if !containsStr(fresh, "Second") {
+	fresh, _ := s.renderDoc(root, "roadmap.md")
+	if !containsStr(fresh, "Other") {
 		t.Errorf("after mtime change render = %q, want new content", fresh)
 	}
 
 	// A missing file is not ok.
-	if _, ok := s.renderDoc(filepath.Join(t.TempDir(), "nope.md")); ok {
+	if _, ok := s.renderDoc(root, "nope.md"); ok {
 		t.Error("missing file should not be ok")
 	}
 }
@@ -150,4 +154,40 @@ func containsStr(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+// TestRenderDocInvalidatesOnSizeAndCapsRead covers the two other halves of
+// renderDoc's contract: a rewrite that keeps the mtime but changes the size
+// re-renders, and content past maxDocBytes is never read.
+func TestRenderDocInvalidatesOnSizeAndCapsRead(t *testing.T) {
+	s := newTestServerFull(t, config.Config{CentralDir: t.TempDir()})
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".docs", "ai"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, ".docs", "ai", "roadmap.md")
+	base := time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
+
+	mustWrite(t, path, "# First")
+	mustChtimes(t, path, base)
+	if _, ok := s.renderDoc(root, "roadmap.md"); !ok {
+		t.Fatal("first render failed")
+	}
+	mustWrite(t, path, "# A longer heading")
+	mustChtimes(t, path, base)
+	if got, _ := s.renderDoc(root, "roadmap.md"); !containsStr(got, "longer") {
+		t.Errorf("size change with pinned mtime served the old render: %q", got)
+	}
+
+	big := make([]byte, 0, maxDocBytes+64)
+	for len(big) < maxDocBytes {
+		big = append(big, "filler line\n"...)
+	}
+	big = append(big, "PAST-THE-CAP"...)
+	if err := os.WriteFile(path, big, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.renderDoc(root, "roadmap.md"); containsStr(got, "PAST-THE-CAP") {
+		t.Error("content beyond maxDocBytes was read")
+	}
 }

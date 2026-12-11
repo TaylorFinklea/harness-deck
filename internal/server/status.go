@@ -79,35 +79,17 @@ var statusRelPath = filepath.Join(".docs", "ai", status.FileName)
 
 // parseStatus reads and parses a project's STATUS.md, reusing the cached
 // parse while the file's mtime and size are unchanged. ok is false when the
-// file is absent, unreadable, or not a plain file inside the project.
-//
-// The file is opened through os.Root, which refuses any path component that
-// leads outside the project (a linked STATUS.md, .docs or .docs/ai), and
-// everything after that is checked on the open descriptor, so swapping the
-// path between the check and the read gains nothing. The read is bounded, so
-// a file that grows after the size check still cannot be read whole.
+// file is absent, unreadable, or not a plain file inside the project (see
+// openProjectFile). The read is bounded, so a file that grows after it is
+// opened still cannot be read whole.
 func (s *Server) parseStatus(root string) (statusView, bool) {
 	s.docMu.Lock()
 	defer s.docMu.Unlock()
-	dir, err := os.OpenRoot(root)
-	if err != nil {
-		return statusView{}, false
-	}
-	defer dir.Close()
-	f, err := dir.Open(statusRelPath)
-	if err != nil {
+	f, fi, ok := openProjectFile(root, statusRelPath)
+	if !ok {
 		return statusView{}, false
 	}
 	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() {
-		return statusView{}, false
-	}
-	// A file with a second hard link may be some other file on the same
-	// volume under a borrowed name; refuse it rather than echo its text.
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
-		return statusView{}, false
-	}
 	path := status.Path(root)
 	if c, ok := s.statusCache[path]; ok && c.mod.Equal(fi.ModTime()) && c.size == fi.Size() {
 		return c.view, true
@@ -136,6 +118,41 @@ func (s *Server) parseStatus(root string) (statusView, bool) {
 	}
 	s.statusCache[path] = statusCacheEntry{mod: fi.ModTime(), size: fi.Size(), view: view}
 	return view, true
+}
+
+// openProjectFile opens rel inside the project root for reading and returns
+// the open file with its descriptor's FileInfo. ok is false unless it is a
+// plain, singly linked file that lies inside the project.
+//
+// The open goes through os.Root, which refuses any path component leading
+// outside the project (a linked file or a linked .docs directory), and the
+// checks run on the open descriptor, so swapping the path between the check
+// and the read gains nothing. A file with a second hard link may be some
+// other file on the same volume under a borrowed name, so it is refused too.
+// This server has no login: it must never echo a file from outside a project.
+func openProjectFile(root, rel string) (*os.File, os.FileInfo, bool) {
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, nil, false
+	}
+	defer dir.Close()
+	// Non-blocking, so a FIFO planted under one of these names cannot hang
+	// the open (and with it every request waiting on docMu); it is rejected
+	// below as not a regular file. Reads of a regular file are unaffected.
+	f, err := dir.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, nil, false
+	}
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		f.Close()
+		return nil, nil, false
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
+		f.Close()
+		return nil, nil, false
+	}
+	return f, fi, true
 }
 
 // pruneStatusCache drops cached boards and commit times for projects that are

@@ -2,8 +2,8 @@ package server
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"sort"
 	"time"
@@ -48,34 +48,40 @@ type projectView struct {
 	HistoryTotal     int           `json:"history_total"` // total runs before the cap
 }
 
-// docCacheEntry is one rendered project markdown file, memoized by mtime.
+// maxDocBytes bounds how much of a project markdown file is read and rendered.
+const maxDocBytes = 1 << 20
+
+// docCacheEntry is one rendered project markdown file, memoized by mtime and
+// size.
 type docCacheEntry struct {
 	mod  time.Time
+	size int64
 	html string
 }
 
-// renderDoc returns the rendered HTML of a project markdown file, reusing the
-// cached render when the file's mtime is unchanged. ok is false when the file
-// is absent or unreadable.
-func (s *Server) renderDoc(path string) (string, bool) {
-	// Stat under the lock so the mtime stored in the cache always matches the
-	// content read below — no TOCTOU window where a concurrent write leaves a
-	// pre-write mtime keying post-write content (a permanently-missing slot).
+// renderDoc returns the rendered HTML of a .docs/ai markdown file in the
+// project at root, reusing the cached render while the file's mtime and size
+// are unchanged. ok is false when the file is absent, unreadable, or not a
+// plain file inside the project (see openProjectFile). The key is the file's
+// path, which pruneDocCache matches against the paths shown.
+func (s *Server) renderDoc(root, name string) (string, bool) {
 	s.docMu.Lock()
 	defer s.docMu.Unlock()
-	fi, err := os.Stat(path)
-	if err != nil {
+	f, fi, ok := openProjectFile(root, filepath.Join(".docs", "ai", name))
+	if !ok {
 		return "", false
 	}
-	if c, ok := s.docCache[path]; ok && c.mod.Equal(fi.ModTime()) {
+	defer f.Close()
+	path := filepath.Join(root, ".docs", "ai", name)
+	if c, ok := s.docCache[path]; ok && c.mod.Equal(fi.ModTime()) && c.size == fi.Size() {
 		return c.html, true
 	}
-	data, err := os.ReadFile(path)
+	data, err := io.ReadAll(io.LimitReader(f, maxDocBytes))
 	if err != nil {
 		return "", false
 	}
 	html := string(render.Markdown(string(data)))
-	s.docCache[path] = docCacheEntry{mod: fi.ModTime(), html: html}
+	s.docCache[path] = docCacheEntry{mod: fi.ModTime(), size: fi.Size(), html: html}
 	return html, true
 }
 
@@ -138,11 +144,11 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 		rmPath := filepath.Join(aiDir, "roadmap.md")
 		activeDocs[csPath] = true
 		activeDocs[rmPath] = true
-		if html, ok := s.renderDoc(csPath); ok {
+		if html, ok := s.renderDoc(p.Path, "current-state.md"); ok {
 			pv.HasState = true
 			pv.CurrentStateHTML = html
 		}
-		if html, ok := s.renderDoc(rmPath); ok {
+		if html, ok := s.renderDoc(p.Path, "roadmap.md"); ok {
 			pv.HasRoadmap = true
 			pv.RoadmapHTML = html
 		}
