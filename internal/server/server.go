@@ -74,6 +74,12 @@ type Server struct {
 	// re-render every doc on every poll. Guarded by docMu.
 	docMu    sync.Mutex
 	docCache map[string]docCacheEntry
+	// statusCache memoizes parsed STATUS.md boards by mtime, and commitCache
+	// each project's last commit time for commitTTL. Both guarded by docMu.
+	// readCommitTime is repoActivity outside tests.
+	statusCache    map[string]statusCacheEntry
+	commitCache    map[string]commitCacheEntry
+	readCommitTime func(root string) time.Time
 	// notifMu guards cfg.Notifications + cfg.PublicURL against concurrent
 	// reads from the watcher and writes from /api/notifications/* CRUD.
 	notifMu sync.RWMutex
@@ -148,7 +154,8 @@ func New(cfg config.Config) (*Server, error) {
 	}
 	subs := push.NewStore(filepath.Join(config.Dir(), "subscriptions.json"))
 
-	s := &Server{cfg: cfg, store: st, projects: pm, renderer: renderer, shell: shell, hub: newHub(), pushKeys: keys, subs: subs, docCache: map[string]docCacheEntry{}}
+	s := &Server{cfg: cfg, store: st, projects: pm, renderer: renderer, shell: shell, hub: newHub(), pushKeys: keys, subs: subs, docCache: map[string]docCacheEntry{},
+		statusCache: map[string]statusCacheEntry{}, commitCache: map[string]commitCacheEntry{}, readCommitTime: repoActivity}
 	s.store.Scan(s.enabledRoots())
 	s.initAlerts()
 

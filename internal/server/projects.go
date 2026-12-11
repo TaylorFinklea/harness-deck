@@ -33,11 +33,12 @@ type historyRun struct {
 	Responses []respond.Response `json:"responses"`
 }
 
-// projectView is one tracked project as the dashboard shows it: its rendered
-// .docs/ai docs plus any reports it published with kind "roadmap" (the plan)
+// projectView is one tracked project as the dashboard shows it: its status
+// board (STATUS.md), its rendered .docs/ai docs, plus any reports it published with kind "roadmap" (the plan)
 // and the full timeline of every run for the project (the history).
 type projectView struct {
 	Project          string        `json:"project"`
+	Status           *statusView   `json:"status,omitempty"`   // parsed STATUS.md, nil when absent
 	CurrentStateHTML string        `json:"current_state_html"` // rendered current-state.md
 	HasState         bool          `json:"has_state"`
 	RoadmapHTML      string        `json:"roadmap_html"` // rendered roadmap.md
@@ -113,8 +114,10 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 	}
 
 	discovered := s.projects.Discovered()
-	known := map[string]bool{}      // every discovered name, hidden or not
-	activeDocs := map[string]bool{} // doc paths rendered this request (for cache pruning)
+	known := map[string]bool{}       // every discovered name, hidden or not
+	activeDocs := map[string]bool{}  // doc paths rendered this request (for cache pruning)
+	activeRoots := map[string]bool{} // project roots shown this request (for status cache pruning)
+	now := time.Now()
 	views := []projectView{}
 	for _, p := range discovered {
 		known[p.Name] = true
@@ -128,6 +131,8 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 			History:      hist,
 			HistoryTotal: total,
 		}
+		activeRoots[p.Path] = true
+		pv.Status = s.projectStatus(p.Path, now)
 		aiDir := filepath.Join(p.Path, ".docs", "ai")
 		csPath := filepath.Join(aiDir, "current-state.md")
 		rmPath := filepath.Join(aiDir, "roadmap.md")
@@ -144,6 +149,7 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 		views = append(views, pv)
 	}
 	s.pruneDocCache(activeDocs)
+	s.pruneStatusCache(activeRoots)
 	// Projects seen only through reports (e.g. a central-dir report whose
 	// project has no discovered root) still get an entry — but a discovered
 	// project the user hid stays hidden. The history needs the full report

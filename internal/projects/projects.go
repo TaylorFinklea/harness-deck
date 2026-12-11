@@ -149,7 +149,7 @@ func (m *Manager) Toggle(name string) error {
 
 // docNames are the .docs/ai files surfaced in the projects view, also
 // folded into Fingerprint so edits to them trigger a watcher refresh.
-var docNames = []string{"roadmap.md", "current-state.md"}
+var docNames = []string{"STATUS.md", "roadmap.md", "current-state.md"}
 
 // Fingerprint is a digest of discovered projects, their visibility, and the
 // size and mtime of each project's .docs/ai docs. The watcher compares it
