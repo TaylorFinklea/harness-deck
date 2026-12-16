@@ -85,7 +85,7 @@ class BrowserTests(unittest.TestCase):
                   'bind': '127.0.0.1', 'port': port}
         path = self.root / 'config.json'
         path.write_text(json.dumps(config))
-        self.server = subprocess.Popen([self.binary, 'serve'], env={**os.environ, 'HARNESS_DECK_CONFIG': str(path)},
+        self.server = subprocess.Popen([self.binary, 'serve'], env={**os.environ, 'HARNESS_DECK_CONFIG': str(path), 'HOME': str(self.root)},
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.addCleanup(self.stop_server)
         self.url = f'http://127.0.0.1:{port}'
@@ -112,6 +112,18 @@ class BrowserTests(unittest.TestCase):
         # than waiting on unrelated resource completion.
         self.page.goto(self.url, wait_until='domcontentloaded')
         expect(self.page.locator('#view-inbox .inbox-item')).to_have_count(4)
+
+    def test_hosts_round_trip(self):
+        # Exercise the actual loopback console and versioned peer API, not a mock.
+        self.page.goto(self.url + '/?v=hosts', wait_until='domcontentloaded')
+        hosts = self.page.locator('#view-hosts')
+        expect(hosts).to_be_visible()
+        hosts.get_by_text('Keyboard navigation review', exact=True).click()
+        hosts.get_by_text('Incremental rollout', exact=True).click()
+        hosts.get_by_role('button', name='send answer').click()
+        expect(hosts.locator('.hx-detail')).to_contain_text('confirmed')
+        response = json.loads((self.root / 'reports/zeta/newest/responses.json').read_text())
+        self.assertEqual(response['responses']['ask-0']['value'], 'Incremental rollout')
 
     def tearDown(self):
         self.assertEqual(self.errors, [], 'Uncaught browser errors')

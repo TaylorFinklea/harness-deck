@@ -16,7 +16,7 @@
   function helpSection(title, rows) {
     return el('div', { class: 'help-section' }, [
       el('div', { class: 'help-section-title', text: title }),
-      el('div', { class: 'help-rows' }, rows.map(function (row) {
+      el('div', { class: 'help-rows' }, rows.filter(Boolean).map(function (row) {
         return el('div', { class: 'help-row' }, [
           el('div', { class: 'help-keys' }, (Array.isArray(row[0]) ? row[0] : [row[0]]).map(function (k) {
             return el('kbd', { text: k });
@@ -49,6 +49,7 @@
       [['g', 'p'], 'go to projects'],
       [['g', 'l'], 'go to activity timeline'],
       [['g', 'w'], 'go to alerts (w for warnings)'],
+      window.HDHosts && HDHosts.isAvailable() ? [['g', 'm'], 'go to hosts (every machine’s inbox)'] : null,
       [['g', 'a'], 'go to inbox + archive filter on'],
       [['g', 'd'], 'go to dashboard (alias: g h, q on a report)'],
       [['g', 't'], 'cycle to next in-app tab (g T reverses)'],

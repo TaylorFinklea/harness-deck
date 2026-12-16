@@ -82,11 +82,28 @@ func Load(dir string) (File, error) {
 // (unique temp + rename) — this file holds the user's answers, the one
 // artifact a crash mid-write must never truncate.
 func Record(dir, project, run string, r Response) (File, error) {
+	return RecordIf(dir, project, run, r, nil)
+}
+
+// RecordIf checks the current answers before applying r. The check runs
+// under the same mutex as local answers and the lock used by report.json
+// patches, so it can re-read the manifest and reject a stale snapshot.
+func RecordIf(dir, project, run string, r Response, check func(File) error) (File, error) {
+	unlock, err := jsonfile.Lock(filepath.Join(dir, "report.json.lock"))
+	if err != nil {
+		return File{}, err
+	}
+	defer unlock()
 	recordMu.Lock()
 	defer recordMu.Unlock()
 	f, err := Load(dir)
 	if err != nil {
 		return f, err
+	}
+	if check != nil {
+		if err := check(f); err != nil {
+			return f, err
+		}
 	}
 	if r.At == "" {
 		r.At = time.Now().UTC().Format(time.RFC3339)

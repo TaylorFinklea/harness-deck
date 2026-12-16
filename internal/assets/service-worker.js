@@ -37,6 +37,9 @@ self.addEventListener('fetch', (event) => {
   let path;
   try { path = decodeURIComponent(new URL(req.url).pathname); } catch { return; }
   if (/^\/r\/[^/]+\/archify-[a-f0-9]{64}(?:\/|$)/.test(path) || path === '/api/search') return;
+  // Host network state, peer inboxes and the remote API are live and
+  // owner-only: never cache them, never answer them from a stale copy.
+  if (path.startsWith('/api/local/') || path.startsWith('/api/v1/')) return;
   // Don't try to cache SSE — it's an open stream, not a resource.
   if (req.headers.get('accept') === 'text/event-stream') return;
 

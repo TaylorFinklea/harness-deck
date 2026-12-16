@@ -38,6 +38,8 @@ func main() {
 		cmdRender(os.Args[2:])
 	case "serve":
 		cmdServe()
+	case "network":
+		cmdNetwork(os.Args[2:])
 	case "open":
 		cmdOpen(os.Args[2:])
 	case "vapid":
@@ -81,6 +83,7 @@ usage:
   harness-deck validate <report.json>        check a manifest for problems
   harness-deck render <report.json> [-o f]   render a manifest to HTML
   harness-deck serve                         start the dashboard server
+  harness-deck network [status|set|add|remove|forget]  manage private hosts
   harness-deck open [--print]                open the dashboard in a dedicated window
   harness-deck new --title T [--template K]   scaffold a starter report.json
   harness-deck register <path>               add a project root to the config
@@ -176,11 +179,6 @@ func cmdServe() {
 	if err != nil {
 		fatal("server", err)
 	}
-	scheme := "http"
-	if cfg.TLS.Enabled() {
-		scheme = "https"
-	}
-	fmt.Printf("harness-deck · serving %s://%s:%d\n", scheme, cfg.Bind, cfg.Port)
 	fmt.Printf("  central : %s\n", config.Expand(cfg.CentralDir))
 	fmt.Printf("  projects: %d registered\n", len(cfg.Projects))
 	if err := srv.Serve(); err != nil {
@@ -189,8 +187,7 @@ func cmdServe() {
 }
 
 // cmdOpen opens the running dashboard in a dedicated, application-style
-// window. It resolves the URL from config (BaseURL — set public_url for a
-// clean HTTPS hostname) and launches a chromeless browser window: Chrome's
+// window. It prefers the local management console and launches a chromeless browser window: Chrome's
 // --app mode when a Chromium-family browser is installed, otherwise the
 // default browser. open does NOT start the server — run `harness-deck serve`
 // or install the launchd agent for that. Flags: --print emits the URL and
@@ -215,7 +212,7 @@ func cmdOpen(args []string) {
 	if err != nil {
 		fatal("config", err)
 	}
-	target := cfg.BaseURL()
+	target := localConsole(cfg)
 	if printOnly {
 		fmt.Println(target)
 		return

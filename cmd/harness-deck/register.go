@@ -55,6 +55,11 @@ with ~ expanded.
 	}
 
 	path := config.Path()
+	unlock, err := jsonfile.Lock(path + ".lock")
+	if err != nil {
+		fatal("register: lock", err)
+	}
+	defer unlock()
 	current, err := loadConfigMap(path)
 	if err != nil {
 		fatal("register: read config", err)

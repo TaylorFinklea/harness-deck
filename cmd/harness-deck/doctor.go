@@ -69,6 +69,10 @@ func cmdDoctor(args []string) {
 		return
 	}
 	add(checkResult{Name: "config", Status: statusOK, Detail: config.Path() + " loads"})
+	if live, result, ok := activeNetwork(cfg); ok {
+		cfg = live
+		add(result)
+	}
 	add(checkProviders(cfg.Usage.Providers))
 	add(checkScanRoots(cfg))
 	add(checkURLTLS(cfg.PublicURL, cfg.TLS.Enabled()))
@@ -428,6 +432,9 @@ func firewallFix(binPath string) string {
 // second return is false when the check does not apply (no tailscale in use).
 func checkTailscale(cfg config.Config) (checkResult, bool) {
 	usesTS := strings.Contains(cfg.PublicURL, ".ts.net")
+	if !usesTS && !needsFirewallProbe(cfg) {
+		return checkResult{}, false
+	}
 	ts, err := findTailscale()
 	if err != nil {
 		if usesTS {

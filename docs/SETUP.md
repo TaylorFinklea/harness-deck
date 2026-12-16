@@ -66,7 +66,13 @@ cat > ~/.config/harness-deck/config.json <<'JSON'
 JSON
 ```
 
-Dashboard reachable over Tailscale, without push notifications:
+For the native iPhone companion and multi-host dashboard, keep the default
+loopback settings and follow [Connect your hosts](HOSTS.md). Choose the
+connection in **Hosts** after starting the service.
+
+The following configuration is for sharing the **full web dashboard** using
+the legacy network rules. After changing an existing configuration, restart
+the service and run `hdeck network set custom` to select it.
 
 ```json
 {
@@ -194,17 +200,21 @@ hdeck open --print
 curl -fsS "$(hdeck open --print)/api/reports" >/dev/null
 ```
 
-If the dashboard is local-only, open `http://127.0.0.1:7420`. If `public_url`
-is set, `hdeck open --print` should return that URL.
+With the service running, `hdeck open --print` shows the loopback console.
+It defaults to `http://127.0.0.1:7420`. When a custom bind, TLS or public URL
+is configured, the console gets a separate free port. Use the configured
+`public_url` on a phone only with **Existing configuration** active.
 
 ## 6. Optional: Tailscale HTTPS, PWA, and push
 
-iOS push notifications require HTTPS. For a Tailscale host (v0.2.14+):
+The original PWA uses the full dashboard in **Existing configuration** mode.
+iOS Web Push requires HTTPS. For a Tailscale host (v0.2.14+):
 
 ```sh
 hdeck cert        # issue the cert, write it to the config dir, patch config.json
 hdeck vapid       # one-time push identity
 brew services restart harness-deck
+hdeck network set custom   # restore the full dashboard listener
 hdeck doctor      # confirm everything, including the phone path
 ```
 
@@ -557,7 +567,7 @@ Restart the service after changing `alerts`.
   answering (including on the phone-facing interface), TLS, push keys, leftover
   units, and the macOS firewall. `brew services start` is async — if doctor says
   `nothing listening` right after starting it, wait a second and rerun once.
-- For phone/PWA/push: `hdeck cert`, `hdeck vapid`, restart, `hdeck doctor`,
+- For phone/PWA/push: `hdeck cert`, `hdeck vapid`, restart, `hdeck network set custom`, `hdeck doctor`,
   then verify from the phone URL.
 - Over SSH / headless, use `hdeck open --print` (prints the URL) rather than
   `hdeck open`, which wants a GUI session.

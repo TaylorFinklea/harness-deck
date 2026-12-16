@@ -166,6 +166,14 @@ func TestAggregatorBundleAssembled(t *testing.T) {
 	} else if tree > core {
 		t.Error("AggregatorJS: tree module must be prepended before the core")
 	}
+	// The hosts module (window.HDHosts) must exist before the core: the core
+	// builds the Hosts view and inbox note from it during render.
+	hosts := strings.Index(b, "window.HDHosts = (function")
+	if hosts < 0 {
+		t.Error("AggregatorJS missing the hosts module (window.HDHosts)")
+	} else if hosts > core || hosts > strings.Index(b, "var VIEWS = [") {
+		t.Error("AggregatorJS: hosts module must be prepended before the core")
+	}
 	help := strings.Index(b, "window.HDHelp = { open: openHelpOverlay")
 	if help < 0 {
 		t.Error("AggregatorJS missing the help module (window.HDHelp export)")

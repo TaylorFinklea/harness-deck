@@ -1527,3 +1527,18 @@ by a suggestion to borrow Mini-Frontier-Lab's "grade the end state, not the
 prose" idea: the eval grades what reached the simulated terminal plus the
 status the phone was told, with one reference case and failing variants.
 
+
+## 2026-12-16 — Each host owns its inbox
+
+Desktop and iPhone each read selected hosts directly. A sleeping machine can
+only take its own work offline. Revisit a shared service if users need delivery
+while every host sleeps. Keep write authority on the source host and require
+a fresh version for peer actions.
+
+## 2026-12-16 — One package with an optional second executable
+
+Keep the root module standard-library only. Isolate tsnet in a supervised
+helper and nested module so one install can offer an independent device
+identity at any time. Keep system Tailscale as an alternative. Sharing is
+opt-in and limited to the owner API. Preserve existing full-dashboard setups
+as a separate mode. Revisit if supporting additional owners or tagged hosts.

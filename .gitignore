@@ -1,5 +1,7 @@
 # compiled binary
 /harness-deck
+/harness-deck-tsnet
+/helper/helper
 /dist/
 
 # go

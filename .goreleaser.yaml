@@ -12,6 +12,7 @@ before:
   hooks:
     - go mod tidy
     - go test ./...
+    - go -C helper test -tags=ts_omit_logtail ./...
 
 builds:
   - id: harness-deck
@@ -33,6 +34,31 @@ builds:
       - amd64
       - arm64
     mod_timestamp: "{{ .CommitTimestamp }}"
+  - id: harness-deck-tsnet
+    dir: ./helper
+    main: .
+    binary: harness-deck-tsnet
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    tags:
+      - ts_omit_logtail
+    ldflags:
+      - -s -w
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+# Keep both executables in a single archive for each OS/architecture.
+archives:
+  - ids:
+      - harness-deck
+      - harness-deck-tsnet
 
 # Developer ID signing + notarization for the darwin binaries, via quill
 # (built into GoReleaser — no Xcode, runs on the Linux CI runner). Inert until
@@ -49,6 +75,7 @@ notarize:
     - enabled: '{{ isEnvSet "MACOS_SIGN_P12" }}'
       ids:
         - harness-deck
+        - harness-deck-tsnet
       sign:
         certificate: "{{ .Env.MACOS_SIGN_P12 }}"
         password: "{{ .Env.MACOS_SIGN_PASSWORD }}"
@@ -86,6 +113,7 @@ brews:
     # `hdeck` is a short alias for the same binary, symlinked into the keg.
     install: |
       bin.install "harness-deck"
+      bin.install "harness-deck-tsnet"
       bin.install_symlink "harness-deck" => "hdeck"
     # `brew services start harness-deck` — replaces the hand-pasted
     # LaunchAgent/systemd unit in docs/SETUP.md. opt_bin survives upgrades.
@@ -97,3 +125,4 @@ brews:
     test: |
       system "#{bin}/harness-deck", "version"
       system "#{bin}/hdeck", "version"
+      assert_equal "1", shell_output("#{bin}/harness-deck-tsnet version").strip

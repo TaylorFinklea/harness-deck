@@ -23,12 +23,16 @@ jobs:
         uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-          cache: false # No go.sum — harness-deck has zero dependencies.
+          cache-dependency-path: helper/go.sum
 
       # Refuse to ship a binary with a known reachable vulnerability (in
       # practice: a toolchain in go.mod that predates a stdlib security fix).
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+      - name: govulncheck helper
+        working-directory: helper
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest -tags=ts_omit_logtail ./...
 
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v7

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/TaylorFinklea/harness-deck/internal/config"
+	"github.com/TaylorFinklea/harness-deck/internal/jsonfile"
 )
 
 // renewThreshold is how much validity may remain before --renew re-issues.
@@ -108,6 +109,11 @@ func cmdCert(args []string) {
 	fmt.Printf("wrote %s (expires %s)\n", certPath, leaf.NotAfter.Format("2006-01-02"))
 	fmt.Printf("wrote %s\n", keyPath)
 
+	unlock, err := jsonfile.Lock(config.Path() + ".lock")
+	if err != nil {
+		fatal("cert: lock", err)
+	}
+	defer unlock()
 	cfg, err := config.Load()
 	if err != nil {
 		fatal("cert: config", err)
@@ -129,6 +135,7 @@ func cmdCert(args []string) {
 	}
 	fmt.Printf("updated %s (tls.cert, tls.key%s)\n", config.Path(), publicURLNote(raw))
 	fmt.Println("restart the server to pick up the new certificate (e.g. `brew services restart harness-deck`)")
+	fmt.Println("If you use the full web dashboard over HTTPS, select Existing configuration in Hosts or run `hdeck network set custom`.")
 }
 
 // publicURLNote says whether the config patch also set public_url, purely for

@@ -41,6 +41,25 @@ jobs:
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
+  helper:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: helper
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: helper/go.mod
+          cache-dependency-path: helper/go.sum
+      - run: go mod tidy -diff
+      - run: go vet -tags=ts_omit_logtail ./...
+      - run: CGO_ENABLED=0 go build -tags=ts_omit_logtail ./...
+      - run: GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -tags=ts_omit_logtail -o /dev/null .
+      - run: go test -race -tags=ts_omit_logtail ./...
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest -tags=ts_omit_logtail ./...
+
   browser:
     runs-on: ubuntu-latest
     steps:
@@ -58,3 +77,14 @@ jobs:
           python -m playwright install --with-deps chromium
       - name: Keyboard and responsive regressions
         run: python tests/browser.py
+      - name: Multi-host dashboard
+        run: |
+          export HDECK_BROWSER_PATH="$(python -c 'from playwright.sync_api import sync_playwright; print(sync_playwright().start().chromium.executable_path)')"
+          python tests/browser_hosts.py
+
+  companion:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: iPhone models and client
+        run: swift test --package-path ios/Packages/HarnessDeckKit

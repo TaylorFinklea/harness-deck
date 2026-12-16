@@ -5,8 +5,8 @@
 # harness-deck
 
 A local dashboard for AI coding work across every harness (Claude Code, Codex,
-OpenCode, Pi, …) and every project on your machine. One Go binary, zero
-dependencies, installs with Homebrew.
+OpenCode, Pi, …) and project. Homebrew installs the standard-library Go core
+and an optional Tailscale helper together. It starts local-only.
 
 Any harness writes a structured **report manifest** (`report.json`); harness-deck
 renders it into a consistent, terminal-styled HTML report and aggregates every
@@ -146,7 +146,8 @@ For a repo outside those roots: `hdeck register /path/to/project`.
 go install github.com/TaylorFinklea/harness-deck/cmd/harness-deck@latest   # Go 1.26+
 ```
 
-Or grab a prebuilt binary from the
+The Go install command builds the core only. For built-in Tailscale, keep both
+executables together from the
 [releases page](https://github.com/TaylorFinklea/harness-deck/releases). After
 `brew tap taylorfinklea/tap`, the bare `brew install harness-deck` also works.
 
@@ -167,7 +168,8 @@ over Tailscale, and verifies with `hdeck doctor` instead of guessing.
 ## Build & run
 
 ```sh
-go build ./...               # build from source
+go build -o harness-deck ./cmd/harness-deck
+go -C helper build -tags=ts_omit_logtail -o ../harness-deck-tsnet .  # optional
 ./harness-deck serve         # start the local dashboard
 ./harness-deck open          # open the dashboard in a dedicated app window
 ./harness-deck validate report.json
@@ -180,6 +182,16 @@ go build ./...               # build from source
 ./harness-deck doctor        # preflight checks — every failure prints its fix
 ./harness-deck version       # print build metadata
 ```
+
+## Multiple hosts and native iPhone
+
+Open **Hosts** on the local dashboard to choose built-in Tailscale or use the
+Tailscale already on your computer. Sharing is a separate choice. Your
+desktop and iPhone each connect to your selected hosts directly, so a sleeping
+laptop never hides work running on the homelab. See [Connect your hosts](docs/HOSTS.md)
+and the [iPhone companion](ios/README.md).
+
+![A homelab alert remains available while a laptop is offline, using synthetic data](docs/screenshots/hosts.png)
 
 ## Mobile (PWA) + push notifications
 
@@ -194,6 +206,7 @@ still only answers loopback, this machine, and your tailnet (see
 hdeck cert        # Tailscale HTTPS cert, written + wired into config.json
 hdeck vapid       # one-time push identity
 brew services restart harness-deck
+hdeck network set custom   # restore the full dashboard listener
 hdeck doctor      # verifies TLS, push, and the phone path end to end
 ```
 
@@ -226,8 +239,9 @@ the rules agents follow: [`CONTRACT.md`](CONTRACT.md#alerts).
 
 ## Security model
 
-harness-deck has no login, so it enforces a network boundary instead. Every
-request passes a guard before any handler runs:
+The [optional peer API](docs/HOSTS.md) requires a verified Tailscale owner.
+The full web dashboard uses a different network boundary. Its guards check
+each request before a handler runs.
 
 - **Who can connect.** Loopback and this machine always; beyond that only
   `trusted_networks` (default: the Tailscale ranges `100.64.0.0/10` and
@@ -280,7 +294,7 @@ automatically.
 ## Contributing
 
 Issues and PRs welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for the build
-commands, the zero-dependency constraint, and notes on forking/self-hosting
+commands, the core’s zero-dependency constraint, and notes on forking/self-hosting
 (discovery markers, push subject, releasing your own builds).
 
 ## License

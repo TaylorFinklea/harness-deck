@@ -512,6 +512,13 @@ type ChangeResult struct {
 
 // Apply performs one change under the store lock.
 func (s *Store) Apply(project, id string, c Change) (ChangeResult, error) {
+	return s.ApplyIf(project, id, c, nil)
+}
+
+// ApplyIf acknowledges retries before checking the version, since a successful
+// write itself changed the version. New IDs must pass the check under the same
+// store lock before any mutation.
+func (s *Store) ApplyIf(project, id string, c Change, check func(Alert) error) (ChangeResult, error) {
 	if c.By == "" {
 		c.By = ByAgent
 	}
@@ -557,6 +564,11 @@ func (s *Store) Apply(project, id string, c Change) (ChangeResult, error) {
 	}
 	if a.seen(c.RequestID) {
 		return ChangeResult{Alert: a, Applied: false}, nil
+	}
+	if check != nil {
+		if err := check(a); err != nil {
+			return ChangeResult{}, err
+		}
 	}
 	now := s.now()
 	switch c.Action {

@@ -219,6 +219,11 @@ func (s *Server) toolPublishReport(_ context.Context, raw json.RawMessage) (Tool
 	if err := json.Indent(&pretty, args.Manifest, "", "  "); err != nil {
 		return toolErr("indent: " + err.Error()), nil
 	}
+	unlock, err := jsonfile.Lock(target + ".lock")
+	if err != nil {
+		return toolErr("lock: " + err.Error()), nil
+	}
+	defer unlock()
 	if err := jsonfile.AtomicWrite(target, append(pretty.Bytes(), '\n'), 0o644); err != nil {
 		return toolErr("write: " + err.Error()), nil
 	}

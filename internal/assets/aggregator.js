@@ -25,6 +25,18 @@
   // Backlog view (beads/bd issues) is opt-in: the shell sets window.HD_BEADS
   // from config.beads.enabled, so a disabled deployment shows no extra tab.
   if (window.HD_BEADS) VIEWS.push({ id: 'backlog', label: 'backlog' });
+  // Hosts view (one inbox across this computer and its connected hosts) only
+  // exists on the local desktop: HDHosts learns that from GET
+  // /api/local/network (404 everywhere else) and fires 'hd:hosts-available',
+  // which inserts the tab right after alerts. pendingHosts remembers a
+  // ?v=hosts / /hosts landing until then.
+  var pendingHosts = false;
+  function addHostsView() {
+    if (VIEWS.some(function (v) { return v.id === 'hosts'; })) return false;
+    var at = VIEWS.findIndex(function (v) { return v.id === 'alerts'; });
+    VIEWS.splice(at < 0 ? VIEWS.length : at + 1, 0, { id: 'hosts', label: 'hosts' });
+    return true;
+  }
 
   /* activeReports — non-archived only. Every default view operates on
      these so the inbox stays the "things you actually care about" list.
@@ -495,7 +507,10 @@
         'no reports are awaiting review.'])];
     var rightParts = items.length ? [sortToggle, pill(items.length + ' awaiting', 'warn')] : [sortToggle];
     var rightWrap = el('div', { class: 'inbox-panel-right' }, rightParts);
-    return [strip, panel('inbox — needs you', rightWrap, body)];
+    // First-run discovery for the Hosts view: a one-line, dismissible note
+    // above the inbox, never a modal.
+    var hostsNote = window.HDHosts ? HDHosts.banner() : null;
+    return [strip, hostsNote, panel('inbox — needs you', rightWrap, body)];
   }
 
   /* viewInboxArchived — the archive filter version of viewInbox. Same
@@ -1137,13 +1152,20 @@
     return window.HDAlerts ? HDAlerts.render(alertsData) : [emptyState(['alerts unavailable'])];
   }
 
-  var BUILDERS = { inbox: viewInbox, alerts: viewAlerts, projects: viewProjects, activity: viewActivity, agents: viewAgents, backlog: viewBacklog };
+  /* viewHosts — the Hosts view. HDHosts owns its data, drafts, filters and
+     writes; it also repaints #view-hosts on its own between core renders. */
+  function viewHosts() {
+    return window.HDHosts ? HDHosts.render() : [emptyState(['hosts unavailable'])];
+  }
+
+  var BUILDERS = { inbox: viewInbox, alerts: viewAlerts, hosts: viewHosts, projects: viewProjects, activity: viewActivity, agents: viewAgents, backlog: viewBacklog };
 
   function renderContent() {
     var tabs = el('nav', { class: 'view-tabs', 'aria-label': 'Dashboard views' }, VIEWS.map(function (v) {
       var label = v.label;
       if (v.id === 'alerts' && window.HDAlerts && HDAlerts.activeCount()) label += ' (' + HDAlerts.activeCount() + ')';
-      return el('button', { type: 'button', class: 'view-tab', data: { view: v.id } }, [label]);
+      if (v.id === 'hosts' && window.HDHosts) label = HDHosts.tabLabel() || label;
+      return el('button', { type: 'button', class: 'view-tab' + (v.id === 'hosts' && /new$/.test(label) ? ' has-new' : ''), data: { view: v.id } }, [label]);
     }));
     var nodes = [el('h1', { class: 'sr-only', text: 'harness-deck dashboard' }), tabs];
     VIEWS.forEach(function (v) {
@@ -1156,6 +1178,7 @@
   function showView(id) {
     var changed = currentView !== id;
     currentView = id;
+    if (window.HDHosts) HDHosts.setActive(id === 'hosts');
     document.querySelectorAll('.view').forEach(function (v) {
       v.classList.toggle('active', v.id === 'view-' + id);
       v.hidden = v.id !== 'view-' + id;
@@ -1493,6 +1516,7 @@
   if (window.HD_AGENTS) HDKeys.chord('g', 'n', function () { showView('agents'); refreshAgents(); });
   if (window.HD_BEADS) HDKeys.chord('g', 'b', function () { showView('backlog'); refreshBeads(); });
   HDKeys.chord('g', 'w', function () { showView('alerts'); refreshAlerts(); });
+  HDKeys.chord('g', 'm', function () { if (VIEWS.some(function (v) { return v.id === 'hosts'; })) showView('hosts'); });
   HDKeys.chord('g', 'g', function () { window.scrollTo({ top: 0, behavior: 'instant' }); });
 
   /* Inbox cursor key handler — capture phase so we intercept j/k
@@ -1724,18 +1748,36 @@
   }
   document.addEventListener('hd:alerts-refresh', refreshAlerts);
 
+  /* Hosts view wiring. 'hd:hosts-available' adds the tab (local desktop
+     only); 'hd:hosts-render' redraws the tab label / inbox note; and
+     'hd:hosts-open' is the inbox note's "set up hosts" button. */
+  document.addEventListener('hd:hosts-available', function () {
+    if (addHostsView() && window.VimNav && VimNav.addCommand) {
+      VimNav.addCommand('hosts', function () { showView('hosts'); }, 'go to hosts (every computer’s inbox)');
+    }
+    if (pendingHosts) { pendingHosts = false; currentView = 'hosts'; }
+    if (reportsLoaded) render();
+  });
+  document.addEventListener('hd:hosts-render', function () { if (reportsLoaded) render(); });
+  document.addEventListener('hd:hosts-open', function () {
+    if (!VIEWS.some(function (v) { return v.id === 'hosts'; })) return;
+    showView('hosts');
+    var tab = document.querySelector('.view-tab[data-view="hosts"]');
+    if (tab) tab.focus({ preventScroll: true });
+  });
+
   /* live updates — the server pushes a 'change' event when the report index
      changes on disk; an 'agents' event when a herdr agent becomes newly blocked
      or answers; EventSource reconnects on its own if the stream drops. */
   function connectEvents() {
     if (typeof EventSource === 'undefined') return;
     var es = new EventSource('/events');
-    es.addEventListener('change', function () { refresh(); });
+    es.addEventListener('change', function () { refresh(); if (window.HDHosts) HDHosts.localChanged(); });
     es.addEventListener('agents', function () { refreshAgents(); });
     // 'beads' fires when the beads snapshot changes on disk (bd writes).
     es.addEventListener('beads', function () { refreshBeads(); });
     // 'alerts' fires when any alert is raised or changes.
-    es.addEventListener('alerts', function () { refreshAlerts(); });
+    es.addEventListener('alerts', function () { refreshAlerts(); if (window.HDHosts) HDHosts.localChanged(); });
   }
 
   /* migrateLegacyURL — old `?v=overview|latest|archive|settings`
@@ -1750,6 +1792,9 @@
     }
     // /alerts direct path (alert push notification URL).
     if (window.location.pathname === '/alerts') currentView = 'alerts';
+    // /hosts or ?v=hosts: the tab appears once HDHosts confirms this is the
+    // local desktop; until then stay on the inbox.
+    if (window.location.pathname === '/hosts') pendingHosts = true;
     var params = new URLSearchParams(window.location.search);
     var v = params.get('v');
     var openSettings = false;
@@ -1773,6 +1818,10 @@
     }
     else if (v === 'alerts') {
       currentView = 'alerts';
+      params.delete('v');
+    }
+    else if (v === 'hosts') {
+      pendingHosts = true;
       params.delete('v');
     }
     else if (v === 'inbox') {

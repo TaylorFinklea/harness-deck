@@ -88,7 +88,14 @@ Rules for doing this well:
 - **Never `go get` a dependency** to make an install work. See the zero-dependency
   constraint below.
 
-### Phone / Tailscale / push (optional)
+### Multiple hosts and native iPhone (optional)
+
+See [docs/HOSTS.md](docs/HOSTS.md). Keep the default loopback console and
+use Hosts or `hdeck network` to select a connection. The owner-only peer API
+is separate from the full web dashboard. The Go core runs by itself.
+Homebrew and release archives include the optional helper next to it.
+
+### Legacy phone PWA / Tailscale / push (optional)
 
 HTTPS is required for iOS push. Set `"bind": "0.0.0.0"` in the config, then:
 
@@ -96,6 +103,7 @@ HTTPS is required for iOS push. Set `"bind": "0.0.0.0"` in the config, then:
 hdeck cert                        # Tailscale HTTPS cert; writes files + patches config
 hdeck vapid                       # one-time push identity
 brew services restart harness-deck
+hdeck network set custom   # restore the full dashboard listener
 hdeck doctor
 ```
 
@@ -157,7 +165,12 @@ alternate config with the env override:
 HARNESS_DECK_CONFIG=/tmp/hd-test/config.json ./harness-deck serve
 ```
 
-## Hard constraint: zero external dependencies
+## Hard constraint: zero external dependencies in the core
+
+The separate `helper/` Go module is the sole Go dependency exception. Its
+tsnet dependency must stay out of the root module. Build and test that module
+separately with `-tags=ts_omit_logtail`. The iPhone project lives under `ios/`.
+
 
 `go.mod` has **no `require` block** — the project is stdlib-only on purpose
 (see `.docs/ai/decisions.md`). Do not `go get` anything. This is why the repo
@@ -305,7 +318,7 @@ UI changes.
 ## Release
 
 Tag `vX.Y.Z` and push the tag; `.github/workflows/release.yml` runs GoReleaser,
-which builds the binaries, **signs + notarizes the macOS ones** (Developer ID,
+which packages the core and helper together, **signs + notarizes the macOS ones** (Developer ID,
 via quill — gated on the `MACOS_SIGN_P12` secret), publishes the GitHub Release,
 and commits the formula to `TaylorFinklea/homebrew-tap`.
 
