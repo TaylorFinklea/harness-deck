@@ -200,6 +200,10 @@ func validateBlock(path string, b Block) []Problem {
 					fmt.Sprintf("has %d cells, expected %d", len(row), len(body.Columns))})
 			}
 		}
+	case *ArchifyBlock:
+		if len(body.Digest) != 64 || strings.Trim(body.Digest, "0123456789abcdef") != "" {
+			add("archify: expected a lowercase SHA-256 digest")
+		}
 	case *HTMLBlock:
 		if body.HTML == "" {
 			add("html: empty html")

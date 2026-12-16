@@ -382,3 +382,34 @@ instead. The full rules are in `CONTRACT.md` under "Alerts".
 
 Found a rough edge? File it at
 <https://github.com/TaylorFinklea/harness-deck/issues>.
+
+## Archify visuals
+
+Generate a diagram or explainer with Archify in Codex, Claude Code or Copilot CLI.
+Run Archify from the project root and keep its HTML, delivery and full finalize
+receipts in a run folder under `.archify/`. A summary alone cannot verify
+the delivery. Deck never launches an agent or Node.
+
+To enable **Automatically collect Archify reports**, set `"archify": {"auto_import": true}`
+in the Deck configuration and restart the service. Collection defaults to off.
+It includes old and new reports in every enabled project, including newly
+discovered projects. Anyone with access to this Deck may read the imported
+content, including source material embedded in the HTML.
+
+For a single import, even with automatic collection off, use
+`hdeck archify import /path/to/visual.html --project /path/to/enabled/project`.
+This also restores an explicitly deleted version. Register and enable the
+project first. Only completed Archify v1 deliveries qualify. Native diagrams
+require browser verification. Explainers can omit it when not requested.
+
+Deck keeps snapshots next to the configured central directory, appending
+`.archify` to its name. Each project keeps one version per distinct
+HTML digest. Hiding a project hides its snapshots. Removing the original or
+turning off collection leaves saved versions intact. Delete in Deck removes
+only that copy and suppresses automatic reimport of those bytes.
+
+The isolated viewer targets Archify 3.3.5. Unsupported scripts cannot run.
+Network access, external navigation, exports and nested readers are restricted.
+Use the original trusted file for features unavailable inside Deck. Preserve
+the embedded license notices when redistributing a visual and check rights
+to any logos or other third-party content.

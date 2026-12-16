@@ -12,6 +12,7 @@ const (
 	TypeCallout         = "callout"
 	TypeBarchart        = "barchart"
 	TypeTable           = "table"
+	TypeArchify         = "archify"
 	TypeHTML            = "html"
 	TypeCardGrid        = "card-grid"
 	// Interactive blocks — these pose a question the user answers in the
@@ -197,6 +198,16 @@ type TableBlock struct {
 }
 
 func (TableBlock) kind() string { return TypeTable }
+
+// ArchifyBlock describes an immutable snapshot. Only the server binds a viewer URL.
+type ArchifyBlock struct {
+	blockHead
+	Digest      string `json:"digest"`
+	Description string `json:"description,omitempty"`
+	ViewerURL   string `json:"-"`
+}
+
+func (ArchifyBlock) kind() string { return TypeArchify }
 
 // HTMLBlock is the escape hatch: raw HTML rendered inside the standard panel
 // chrome, with the theme's CSS variables available. Use when the typed block

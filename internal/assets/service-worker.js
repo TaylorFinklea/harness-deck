@@ -8,7 +8,7 @@
 
 // Bump CACHE name whenever the precached shell list changes — old SWs
 // will purge their prior cache on activate.
-const CACHE = 'harness-deck-v2';
+const CACHE = 'harness-deck-v3';
 const SHELL = ['/', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -33,16 +33,41 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
+  // Imported reports, search results and viewer bytes follow live project visibility.
+  let path;
+  try { path = decodeURIComponent(new URL(req.url).pathname); } catch { return; }
+  if (/^\/r\/[^/]+\/archify-[a-f0-9]{64}(?:\/|$)/.test(path) || path === '/api/search') return;
   // Don't try to cache SSE — it's an open stream, not a resource.
   if (req.headers.get('accept') === 'text/event-stream') return;
 
   event.respondWith(
     fetch(req)
-      .then((resp) => {
+      .then(async (resp) => {
         // Only cache same-origin successful HTML/CSS/JS/icon responses.
-        if (resp.ok && new URL(req.url).origin === self.location.origin) {
+        if (resp.ok && !resp.redirected && !/no-store/i.test(resp.headers.get('Cache-Control') || '') &&
+            new URL(req.url).origin === self.location.origin) {
           const copy = resp.clone();
-          caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {});
+          if (path === '/api/reports' || path === '/api/projects') {
+            // Preserve offline access to ordinary reports. Never put the live
+            // index (which can include private visual metadata) in CacheStorage.
+            await copy.json().then((index) => {
+              if (path === '/api/reports') {
+                index.reports = (index.reports || []).filter(row => row.source !== 'archify');
+                index.errors = [];
+              } else {
+                for (const project of index.projects || []) {
+                  if (project.offline) {
+                    project.history = project.offline.history;
+                    project.history_total = project.offline.history_total;
+                    delete project.offline;
+                  }
+                }
+              }
+              return caches.open(CACHE).then(c => c.put(req, Response.json(index)));
+            }).catch(() => {});
+          } else {
+            caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {});
+          }
         }
         return resp;
       })

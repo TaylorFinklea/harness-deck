@@ -37,15 +37,41 @@ type historyRun struct {
 // board (STATUS.md), its rendered .docs/ai docs, plus any reports it published with kind "roadmap" (the plan)
 // and the full timeline of every run for the project (the history).
 type projectView struct {
-	Project          string        `json:"project"`
-	Status           *statusView   `json:"status,omitempty"`   // parsed STATUS.md, nil when absent
-	CurrentStateHTML string        `json:"current_state_html"` // rendered current-state.md
-	HasState         bool          `json:"has_state"`
-	RoadmapHTML      string        `json:"roadmap_html"` // rendered roadmap.md
-	HasRoadmap       bool          `json:"has_roadmap"`
-	Reports          []store.Entry `json:"reports"`       // reports of kind "roadmap"
-	History          []historyRun  `json:"history"`       // runs, newest first (capped unless ?all=1)
-	HistoryTotal     int           `json:"history_total"` // total runs before the cap
+	Offline          *offlineHistory `json:"offline,omitempty"`
+	Project          string          `json:"project"`
+	Status           *statusView     `json:"status,omitempty"`   // parsed STATUS.md, nil when absent
+	CurrentStateHTML string          `json:"current_state_html"` // rendered current-state.md
+	HasState         bool            `json:"has_state"`
+	RoadmapHTML      string          `json:"roadmap_html"` // rendered roadmap.md
+	HasRoadmap       bool            `json:"has_roadmap"`
+	Reports          []store.Entry   `json:"reports"`       // reports of kind "roadmap"
+	History          []historyRun    `json:"history"`       // runs, newest first (capped unless ?all=1)
+	HistoryTotal     int             `json:"history_total"` // total runs before the cap
+}
+
+type offlineHistory struct {
+	History []historyRun `json:"history"`
+	Total   int          `json:"history_total"`
+}
+
+// Filter before capping so visuals never displace ordinary cached history.
+func ordinaryHistory(entries []store.Entry, limit int) *offlineHistory {
+	var ordinary []store.Entry
+	for i, e := range entries {
+		if e.ArchifyRoot != "" {
+			if ordinary == nil {
+				ordinary = make([]store.Entry, i, len(entries))
+				copy(ordinary, entries[:i])
+			}
+		} else if ordinary != nil {
+			ordinary = append(ordinary, e)
+		}
+	}
+	if ordinary == nil {
+		return nil
+	}
+	runs, total := buildHistory(ordinary, limit)
+	return &offlineHistory{runs, total}
 }
 
 // maxDocBytes bounds how much of a project markdown file is read and rendered.
@@ -132,6 +158,7 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 		}
 		hist, total := buildHistory(allReports[p.Name], limit)
 		pv := projectView{
+			Offline:      ordinaryHistory(allReports[p.Name], limit),
 			Project:      p.Name,
 			Reports:      roadmapReports[p.Name],
 			History:      hist,
@@ -166,6 +193,7 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 		}
 		hist, total := buildHistory(reports, limit)
 		views = append(views, projectView{
+			Offline:      ordinaryHistory(reports, limit),
 			Project:      name,
 			Reports:      roadmapReports[name],
 			History:      hist,
@@ -197,14 +225,16 @@ func buildHistory(entries []store.Entry, limit int) (runs []historyRun, total in
 	runs = make([]historyRun, 0, len(sorted))
 	for _, e := range sorted {
 		var resps []respond.Response
-		if file, err := respond.Load(e.Dir); err == nil {
-			resps = make([]respond.Response, 0, len(file.Responses))
-			for _, r := range file.Responses {
-				resps = append(resps, r)
+		if e.ArchifyRoot == "" {
+			if file, err := respond.Load(e.Dir); err == nil {
+				resps = make([]respond.Response, 0, len(file.Responses))
+				for _, r := range file.Responses {
+					resps = append(resps, r)
+				}
+				// Sort responses newest first so the most recent answer is
+				// the first one the user sees under a run.
+				sort.SliceStable(resps, func(i, j int) bool { return resps[i].At > resps[j].At })
 			}
-			// Sort responses newest first so the most recent answer is
-			// the first one the user sees under a run.
-			sort.SliceStable(resps, func(i, j int) bool { return resps[i].At > resps[j].At })
 		}
 		runs = append(runs, historyRun{
 			Run:       e.Run,
@@ -243,7 +273,7 @@ func (s *Server) handleProjectReorder(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	s.store.Scan(s.enabledRoots())
+	s.store.ScanProjects(s.projects.Enabled())
 	s.hub.broadcast("reports")
 
 	w.Header().Set("Content-Type", "application/json")
@@ -266,7 +296,7 @@ func (s *Server) handleProjectToggle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	s.store.Scan(s.enabledRoots())
+	s.store.ScanProjects(s.projects.Enabled())
 	s.hub.broadcast("reports")
 
 	w.Header().Set("Content-Type", "application/json")

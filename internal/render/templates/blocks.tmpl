@@ -135,6 +135,19 @@
 </section>
 {{- end}}
 
+{{define "block-archify" -}}
+<section class="panel" data-vim-section id="{{.ID}}">
+{{template "panel-head" .}}
+<div class="panel-body">
+<p>{{.Body.Description}}</p>
+{{if .Body.ViewerURL}}
+<button type="button" class="archify-expand" aria-expanded="false">Expand visual</button>
+<iframe title="Interactive Archify visual" sandbox="allow-scripts" referrerpolicy="no-referrer" src="{{.Body.ViewerURL}}" style="display:block;width:100%;height:70dvh;border:0"></iframe>
+{{else}}<p>Open the imported report in Harness Deck to explore this visual.</p>{{end}}
+</div>
+</section>
+{{- end}}
+
 {{define "block-html" -}}
 <section class="panel" data-vim-section id="{{.ID}}">
 {{template "panel-head" .}}

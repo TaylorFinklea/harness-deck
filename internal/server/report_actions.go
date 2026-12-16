@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/TaylorFinklea/harness-deck/internal/archify"
 	"github.com/TaylorFinklea/harness-deck/internal/config"
 	"github.com/TaylorFinklea/harness-deck/internal/jsonfile"
 	"github.com/TaylorFinklea/harness-deck/internal/store"
@@ -48,11 +49,15 @@ func (s *Server) mutateReportStatus(w http.ResponseWriter, r *http.Request, newS
 		http.Error(w, "report not found: "+err.Error(), http.StatusNotFound)
 		return
 	}
+	if entry.ArchifyRoot != "" {
+		http.Error(w, "Saved visuals are read-only", http.StatusConflict)
+		return
+	}
 	if err := patchReport(entry.Dir, map[string]any{"status": newStatus}); err != nil {
 		http.Error(w, "could not update status: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.store.Scan(s.enabledRoots())
+	s.store.ScanProjects(s.projects.Enabled())
 	s.hub.broadcast("reports")
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write([]byte(`{"ok":true}`))
@@ -84,11 +89,16 @@ func (s *Server) mutateArchived(w http.ResponseWriter, r *http.Request, archived
 	} else {
 		v = nil
 	}
-	if err := patchReport(entry.Dir, map[string]any{"archived": v}); err != nil {
+	if entry.ArchifyRoot != "" {
+		err = archify.SetArchived(entry.Dir, archived)
+	} else {
+		err = patchReport(entry.Dir, map[string]any{"archived": v})
+	}
+	if err != nil {
 		http.Error(w, "could not update archived flag: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.store.Scan(s.enabledRoots())
+	s.store.ScanProjects(s.projects.Enabled())
 	s.hub.broadcast("reports")
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write([]byte(`{"ok":true}`))
@@ -126,15 +136,24 @@ func (s *Server) handleReportDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "report not found: "+err.Error(), http.StatusNotFound)
 		return
 	}
-	if reason := s.unsafeToDelete(entry); reason != "" {
+	if entry.ArchifyRoot != "" {
+		dir := filepath.Dir(entry.Dir)
+		if dir != archify.ProjectDir(config.Expand(s.cfg.CentralDir), entry.ArchifyRoot) {
+			http.Error(w, "Project changed", http.StatusConflict)
+			return
+		}
+		err = archify.DeleteIndexed(dir, filepath.Base(entry.Dir))
+	} else if reason := s.unsafeToDelete(entry); reason != "" {
 		http.Error(w, "refusing to delete: "+reason, http.StatusConflict)
 		return
+	} else {
+		err = os.RemoveAll(entry.Dir)
 	}
-	if err := os.RemoveAll(entry.Dir); err != nil {
+	if err != nil {
 		http.Error(w, "could not delete: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.store.Scan(s.enabledRoots())
+	s.store.ScanProjects(s.projects.Enabled())
 	s.hub.broadcast("reports")
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write([]byte(`{"ok":true}`))

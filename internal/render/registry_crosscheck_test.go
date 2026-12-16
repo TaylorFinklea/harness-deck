@@ -95,7 +95,7 @@ func TestRegistryCrossCheck(t *testing.T) {
 	//    We assert the covered types are non-empty and that the function
 	//    handles ALL registered types without panicking.
 	textualTypes := []string{
-		manifest.TypeProse, manifest.TypeRecommendations, manifest.TypeCallout,
+		manifest.TypeArchify, manifest.TypeProse, manifest.TypeRecommendations, manifest.TypeCallout,
 		manifest.TypeTimeline, manifest.TypeAsk, manifest.TypeDecision,
 		manifest.TypeApproval, manifest.TypeCardGrid,
 	}
@@ -147,6 +147,8 @@ func syntheticInteractiveBlock(typ string) manifest.Block {
 func syntheticReportWithBlock(typ string) *manifest.Report {
 	var blockJSON string
 	switch typ {
+	case manifest.TypeArchify:
+		blockJSON = `{"type":"archify","description":"hello world"}`
 	case manifest.TypeProse:
 		blockJSON = `{"type":"prose","markdown":"hello world"}`
 	case manifest.TypeRecommendations:

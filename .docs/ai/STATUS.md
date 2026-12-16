@@ -1,5 +1,5 @@
 # Harness Deck status
-As of 2026-12-11
+As of 2026-12-16
 
 ## Shipped
 ### [done] Reports and dashboard
@@ -11,6 +11,10 @@ As of 2026-12-11
 - Agent-raised alerts with ack, resolve, notes and fixers
 
 ## Now
+### [done] Archify reports
+- Import diagrams and explainers or collect them from enabled projects
+- Explore saved versions on desktop and phone
+> Tested locally and awaiting release
 ### [now] Status boards
 - Strict STATUS.md format with `hdeck status check` and `new`
 - A roadmap board per project in the projects view
@@ -26,8 +30,10 @@ As of 2026-12-11
 - Co-design the agent publishing eval
 
 ## Recently delivered
+- 2026-12-16 Added opt-in Archify collection, version history and an isolated viewer
 - 2026-11-24 Version 0.2.18: trust boundary and landing page
 
 ## Not verified
+- Archify on a physical phone and end-to-end generation from each agent
 - The status board on a phone and in the light theme
 - README screenshots do not show the status board yet

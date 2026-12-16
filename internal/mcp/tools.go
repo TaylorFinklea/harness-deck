@@ -305,11 +305,7 @@ func (s *Server) toolListReports(_ context.Context, raw json.RawMessage) (ToolCa
 	// so list_reports and the dashboard agree on what exists.
 	st := store.New(s.cfg)
 	enabled := projects.NewManager(s.cfg.ScanRoots, s.cfg.Projects, s.cfg.ProjectMarkers, projects.StatePath()).Enabled()
-	roots := make([]string, 0, len(enabled))
-	for _, p := range enabled {
-		roots = append(roots, p.Path)
-	}
-	st.Scan(roots)
+	st.ScanProjects(enabled)
 	entries := st.Entries()
 
 	type row struct {

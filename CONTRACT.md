@@ -131,6 +131,7 @@ block type degrades to a visible error panel rather than breaking the report.
 | `callout` | info/warn/err aside | `level`, `tag`, `markdown` |
 | `barchart` | labeled bars | `bars[]` (`label,pct,color`) |
 | `table` | columnar data | `columns[]`, `rows[][]` |
+| `archify` | imported visual, bound to its stored snapshot by Deck | `digest` (lowercase SHA-256), `description?` (plain text) |
 | `html` | raw HTML/CSS/SVG canvas — full control inside panel chrome | `html` |
 | `card-grid` | responsive grid of titled cards | `cards[]` (`title`, `markdown?`, `pills?`) |
 | `ask` | interactive question (choice / yesno / text / multi) | `id`, `prompt`, `mode`, `options[]` |

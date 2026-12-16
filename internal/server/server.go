@@ -156,7 +156,7 @@ func New(cfg config.Config) (*Server, error) {
 
 	s := &Server{cfg: cfg, store: st, projects: pm, renderer: renderer, shell: shell, hub: newHub(), pushKeys: keys, subs: subs, docCache: map[string]docCacheEntry{},
 		statusCache: map[string]statusCacheEntry{}, commitCache: map[string]commitCacheEntry{}, readCommitTime: repoActivity}
-	s.store.Scan(s.enabledRoots())
+	s.store.ScanProjects(s.projects.Enabled())
 	s.initAlerts()
 
 	// Footer usage monitors (CodexBar-style). nil when no providers configured.
@@ -206,6 +206,7 @@ func New(cfg config.Config) (*Server, error) {
 	mux.HandleFunc("POST /api/projects/reorder", s.handleProjectReorder)
 	mux.HandleFunc("GET /events", s.handleEvents)
 	mux.HandleFunc("GET /r/{project}/{run}", s.handleReport)
+	mux.HandleFunc("GET /r/{project}/{run}/archify", s.handleArchify)
 	mux.HandleFunc("POST /r/{project}/{run}/respond", s.handleRespond)
 	mux.HandleFunc("GET /r/{project}/{run}/sig", s.handleReportSig)
 	mux.HandleFunc("POST /r/{project}/{run}/close", s.handleReportClose)
@@ -291,6 +292,9 @@ func (s *Server) newHTTPServer(addr string) *http.Server {
 func (s *Server) Serve() error {
 	s.usage.Start(context.Background())
 	s.beadsMonitor.Start(context.Background()) // nil-safe
+	if s.cfg.Archify.AutoImport {
+		go s.collectArchify()
+	}
 	go s.watch(pollInterval)
 	go s.watchAlerts(pollInterval)
 	if s.agents != nil {
@@ -476,8 +480,15 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "report not found: "+err.Error(), http.StatusNotFound)
 		return
 	}
-	answers, _ := respond.Load(entry.Dir) // missing responses file is fine
-	html, err := s.renderer.Report(rep, answers.Responses, entry.Sig())
+	var responses map[string]respond.Response
+	if entry.ArchifyRoot != "" {
+		w.Header().Set("Cache-Control", "no-store")
+		rep.Blocks[0].Body.(*manifest.ArchifyBlock).ViewerURL = archifyURL(entry.Project, entry.Run)
+	} else {
+		answers, _ := respond.Load(entry.Dir)
+		responses = answers.Responses
+	}
+	html, err := s.renderer.Report(rep, responses, entry.Sig())
 	if err != nil {
 		http.Error(w, "render failed: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -501,6 +512,10 @@ func (s *Server) handleRespond(w http.ResponseWriter, r *http.Request) {
 	rep, entry, err := s.store.Get(project, run)
 	if err != nil {
 		http.Error(w, "report not found: "+err.Error(), http.StatusNotFound)
+		return
+	}
+	if entry.ArchifyRoot != "" {
+		http.Error(w, "Saved visuals are read-only", http.StatusConflict)
 		return
 	}
 	var req respondRequest
@@ -534,7 +549,7 @@ func (s *Server) handleRespond(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Reindex so OpenAsks counts drop, and tell the dashboard to refresh.
-	s.store.Scan(s.enabledRoots())
+	s.store.ScanProjects(s.projects.Enabled())
 	s.hub.broadcast("reports")
 	// Emit a distinct SSE event so a live harness can be pushed the answer
 	// instead of polling responses.json.

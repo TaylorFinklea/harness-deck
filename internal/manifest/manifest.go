@@ -120,6 +120,7 @@ var registry = map[string]func() BlockBody{
 	TypeCallout:         func() BlockBody { return &CalloutBlock{} },
 	TypeBarchart:        func() BlockBody { return &BarchartBlock{} },
 	TypeTable:           func() BlockBody { return &TableBlock{} },
+	TypeArchify:         func() BlockBody { return &ArchifyBlock{} },
 	TypeHTML:            func() BlockBody { return &HTMLBlock{} },
 	TypeCardGrid:        func() BlockBody { return &CardGridBlock{} },
 	TypeAsk:             func() BlockBody { return &AskBlock{} },
@@ -179,6 +180,9 @@ func BlockText(rep *Report) string {
 	var b strings.Builder
 	for _, blk := range rep.Blocks {
 		switch body := blk.Body.(type) {
+		case *ArchifyBlock:
+			b.WriteString(body.Description)
+			b.WriteByte('\n')
 		case *ProseBlock:
 			b.WriteString(body.Markdown)
 			b.WriteByte('\n')

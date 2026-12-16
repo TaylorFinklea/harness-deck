@@ -11,17 +11,21 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/TaylorFinklea/harness-deck/internal/archify"
 	"github.com/TaylorFinklea/harness-deck/internal/config"
 	"github.com/TaylorFinklea/harness-deck/internal/manifest"
+	"github.com/TaylorFinklea/harness-deck/internal/projects"
 	"github.com/TaylorFinklea/harness-deck/internal/respond"
 )
 
 // Entry is the indexed summary of one report. The full manifest is loaded
 // on demand via Get.
 type Entry struct {
+	ArchifyRoot string    `json:"-"`
 	Project     string    `json:"project"`
 	Run         string    `json:"run"`
 	Harness     string    `json:"harness"`
@@ -89,6 +93,16 @@ func New(cfg config.Config) *Store { return &Store{cfg: cfg} }
 // which projects count — typically the enabled set from the projects
 // package.
 func (s *Store) Scan(projectRoots []string) {
+	scoped := make([]projects.Project, 0, len(projectRoots))
+	for _, root := range projectRoots {
+		scoped = append(scoped, projects.Project{Path: root, Name: filepath.Base(root), Enabled: true})
+	}
+	s.ScanProjects(scoped)
+}
+
+// ScanProjects indexes saved visuals only for their enabled project, including
+// projects whose names needed disambiguation. Scanning never imports files.
+func (s *Store) ScanProjects(enabled []projects.Project) {
 	// Serialize scans so a slower/partial walk can never commit over a
 	// complete one (the walk runs unlocked; only the commit takes s.mu).
 	s.scanMu.Lock()
@@ -125,12 +139,23 @@ func (s *Store) Scan(projectRoots []string) {
 		newCache[e.Path] = cachedEntry{entry: e, warn: warn}
 	}
 
+	managed := filepath.Clean(config.Expand(s.cfg.CentralDir)) + ".archify"
+	managedInfo, _ := os.Stat(managed)
 	collect := func(root, source string) {
 		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return nil // unreadable dir/file — skip quietly
 			}
 			if d.IsDir() {
+				// A custom central directory can sit inside a project scan root.
+				if filepath.Clean(path) == managed {
+					return fs.SkipDir
+				}
+				if managedInfo != nil && d.Name() == filepath.Base(managed) {
+					if fi, err := d.Info(); err == nil && os.SameFile(fi, managedInfo) {
+						return fs.SkipDir
+					}
+				}
 				if n := d.Name(); n == ".git" || n == "node_modules" {
 					return fs.SkipDir
 				}
@@ -161,8 +186,52 @@ func (s *Store) Scan(projectRoots []string) {
 	}
 
 	collect(config.Expand(s.cfg.CentralDir), "central")
-	for _, p := range projectRoots {
-		collect(filepath.Join(config.Expand(p), ".harness"), "project")
+	for _, p := range enabled {
+		if !p.Enabled {
+			continue
+		}
+		collect(filepath.Join(config.Expand(p.Path), ".harness"), "project")
+		dir := archify.ProjectDir(config.Expand(s.cfg.CentralDir), p.Path)
+		tree, err := archify.OpenProject(dir)
+		if err != nil {
+			if !os.IsNotExist(err) {
+				errs = append(errs, err.Error())
+			}
+			continue
+		}
+		dirs, err := fs.ReadDir(tree.FS(), ".")
+		if err != nil {
+			tree.Close()
+			errs = append(errs, err.Error())
+			continue
+		}
+		for _, d := range dirs {
+			if !d.IsDir() || !validDigest(d.Name()) {
+				continue
+			}
+			path := filepath.Join(dir, d.Name(), "report.json")
+			fi, err := archify.ManifestInfo(tree, d.Name())
+			if err != nil {
+				continue
+			}
+			cached, ok := old[path]
+			e := cached.entry
+			if !ok || !fi.ModTime().Equal(e.ModTime) || e.ArchifyRoot != p.Path {
+				e, _, err = loadEntry(path, "archify")
+				if err != nil {
+					errs = append(errs, err.Error())
+					continue
+				}
+			}
+			if e.Run != "archify-"+d.Name() || e.Kind != "archify" || e.OpenAsks != 0 {
+				continue
+			}
+			e.ArchifyRoot = p.Path
+			e.Project = p.Name
+			e.ModTime = fi.ModTime()
+			register(e, "")
+		}
+		tree.Close()
 	}
 	// Newest first. RFC3339 timestamps sort correctly as strings.
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].Created > entries[j].Created })
@@ -208,6 +277,8 @@ func (s *Store) Errors() []string {
 	return append([]string(nil), s.errs...)
 }
 
+func validDigest(s string) bool { return len(s) == 64 && strings.Trim(s, "0123456789abcdef") == "" }
+
 // Get loads and parses the full manifest for one indexed report.
 func (s *Store) Get(project, run string) (*manifest.Report, Entry, error) {
 	s.mu.RLock()
@@ -223,19 +294,36 @@ func (s *Store) Get(project, run string) (*manifest.Report, Entry, error) {
 	if found == nil {
 		return nil, Entry{}, fmt.Errorf("no report %s/%s", project, run)
 	}
-	data, err := os.ReadFile(found.Path)
+	data, err := readManifest(found.Path, found.Source)
 	if err != nil {
 		return nil, *found, err
 	}
 	rep, err := manifest.Parse(data)
+	if err == nil && found.ArchifyRoot != "" {
+		if rep.ID != run || len(rep.Blocks) != 1 {
+			return nil, *found, fmt.Errorf("invalid Archify report")
+		}
+		b, ok := rep.Blocks[0].Body.(*manifest.ArchifyBlock)
+		if !ok || "archify-"+b.Digest != run {
+			return nil, *found, fmt.Errorf("invalid Archify digest")
+		}
+		rep.Project = found.Project
+	}
 	return rep, *found, err
+}
+
+func readManifest(path, source string) ([]byte, error) {
+	if source == "archify" {
+		return archify.ReadSnapshot(filepath.Dir(path), "report.json")
+	}
+	return os.ReadFile(path)
 }
 
 // loadEntry reads one report.json into an index Entry. The warn return
 // carries soft problems that should surface in scan errors without
 // dropping the report from the index.
 func loadEntry(path, source string) (Entry, string, error) {
-	data, err := os.ReadFile(path)
+	data, err := readManifest(path, source)
 	if err != nil {
 		return Entry{}, "", err
 	}
@@ -250,6 +338,9 @@ func loadEntry(path, source string) (Entry, string, error) {
 		Tags: rep.Tags, Archived: rep.Archived, Live: rep.Live,
 		Dir: filepath.Dir(path), Path: path,
 		SearchText: manifest.BlockText(rep),
+	}
+	if source == "archify" {
+		return e, "", nil
 	}
 	if fi, statErr := os.Stat(path); statErr == nil {
 		e.ModTime = fi.ModTime()

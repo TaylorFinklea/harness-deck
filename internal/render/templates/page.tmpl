@@ -33,7 +33,19 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
-<style>{{.CSS}}</style>
+<style>{{.CSS}}
+{{if eq .Report.Kind "archify"}}
+.report-banner { overflow-wrap:anywhere }
+.statusline .file { display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0 }
+@media (max-width: 720px) {
+ .report-banner { grid-template-columns:minmax(0,1fr);gap:8px }
+ .report-banner .meta { overflow-wrap:anywhere }
+ .archify-expand { min-height:44px }
+}
+.archify-expand { color:var(--tn-fg);background:transparent;border:1px solid var(--tn-rule);padding:8px 14px;margin:0 0 10px;cursor:pointer;font:inherit;align-self:start }
+.archify-expand:hover,.archify-expand:focus-visible {color:var(--tn-green);border-color:currentColor}
+{{end}}
+</style>
 </head>
 <body>
 <a class="skip-link" href="#content">Skip to content</a>
@@ -49,7 +61,7 @@
     <div class="actionbar-title vim-no-search">{{.Report.Title}}</div>
     <div class="report-actions vim-no-search">
       <button id="hd-pin-btn" type="button" title="pin to sidebar (p)" data-pinned="false">📌 pin<span class="hd-hint">p</span></button>
-      {{if eq .Report.Status "done"}}
+      {{if eq .Report.Kind "archify"}}{{else if eq .Report.Status "done"}}
         <button type="button" data-report-action="reopen" title="reopen (back to inbox)">↺ reopen<span class="hd-hint">r</span></button>
       {{else}}
         <button type="button" data-report-action="close" title="close (mark done)">✕ close<span class="hd-hint">x</span></button>
@@ -207,7 +219,7 @@
           if (!done) { hdClose(); e.preventDefault(); }
           return;
         case 'r':
-          if (done) { hdReopen(); e.preventDefault(); }
+          if (done && document.querySelector('[data-report-action="reopen"]')) { hdReopen(); e.preventDefault(); }
           return;
         case 'a':
           if (archived) hdUnarchive(); else hdArchive();
@@ -265,6 +277,21 @@
       HDPins.toggle(HD_REPORT.project, HD_REPORT.run, HD_REPORT.title || HD_REPORT.run);
     });
   }
+</script>
+<script nonce="{{.Nonce}}">
+for (const button of document.querySelectorAll('.archify-expand')) {
+  const panel = button.closest('.panel-body');
+  if (!panel) continue;
+  const toggle = (expanded) => {
+    panel.style.cssText = expanded ? 'position:fixed;inset:0;z-index:1000;background:var(--tn-bg,#10141e);display:flex;flex-direction:column;overflow:auto' : '';
+    const frame = panel.querySelector('iframe');
+    if (frame) frame.style.flex = expanded ? '1' : '';
+    button.textContent = expanded ? 'Close expanded view' : 'Expand visual';
+    button.setAttribute('aria-expanded', String(expanded));
+  };
+  button.addEventListener('click', () => toggle(button.getAttribute('aria-expanded') !== 'true'));
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') toggle(false); });
+}
 </script>
 </body>
 </html>

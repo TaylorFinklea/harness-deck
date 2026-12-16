@@ -229,7 +229,7 @@ func (s *Server) tick(ws watchState) watchState {
 	}
 
 	scanStart := time.Now()
-	s.store.Scan(s.enabledRoots())
+	s.store.ScanProjects(s.projects.Enabled())
 	elapsed := time.Since(scanStart)
 	// testScanDuration overrides the measured value so tests can exercise
 	// the warn path without actually sleeping.

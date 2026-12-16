@@ -21,6 +21,9 @@ import (
 
 // Config is the harness-deck runtime configuration.
 type Config struct {
+	Archify struct {
+		AutoImport bool `json:"auto_import"`
+	} `json:"archify"`
 	// CentralDir is the catch-all reports directory scanned for
 	// <project>/<run>/report.json.
 	CentralDir string `json:"central_dir"`
