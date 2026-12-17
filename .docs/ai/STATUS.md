@@ -23,14 +23,21 @@ As of 2026-12-17
 - Import diagrams and explainers or collect them from enabled projects
 - Explore saved versions on desktop and phone
 > Codex and Claude Code diagrams collected locally and opened in a phone-sized browser
+### [done] Interactive iPhone Simulator trial
+- Answer the laptop and homelab independently and retry an offline host
+- Show “All Clear” only after every selected host returns a complete inbox
+> The trial keeps answers across app relaunches and discards its two server homes on exit
+### [done] Agent publishing and follow-up
+- Give completed work a quiet report, decisions an answer and incidents an alert
+- Check that the agent applied the answer and verified the repair
+> Codex and Claude Code both followed up in fresh sessions with the correct choice and a restored backup
 ### [now] Release checks
-- Fix the iPhone inbox showing “All Clear” when a host could not sync
 - Keep testing in Simulator until the app is ready for a physical phone and a separate Tailscale setup
 - Verify the signed package and service upgrade
 > Local Mac and Linux packages contain both executables
-### [next] Agent publishing
-- Decide how to score quiet reports, decisions and alert follow-up
-- Design notifications that open the exact alert on its source host
+### [next] Open the right item from a notification
+- Verify that a tap opens the exact alert or decision on its original host
+> Navigation is designed. Delivery and device checks are deferred.
 
 ## Later
 ### [later] Larkline view of the same STATUS.md
@@ -38,15 +45,16 @@ As of 2026-12-17
 
 ## Needs you
 - Try a real fixer and session hook for Alerts on your Mac
-- Co-design the agent publishing eval
 
 ## Recently delivered
+- 2026-12-17 Added a two-host Simulator trial with offline recovery and reliable inbox status
+- 2026-12-17 Verified Codex and Claude Code applied decisions and repaired a failed backup in isolated trials
 - 2026-12-16 Fixed status board overflow and checked answer routing through a host restart
 - 2026-12-16 Added optional private sharing and independent desktop and iPhone inboxes
 - 2026-12-16 Added opt-in Archify collection, version history and an isolated viewer
-- 2026-12-11 Added roadmap boards to Projects
 
 ## Not verified
+- Real session hooks, configured fixers and notification delivery to an exact item
 - Live Tailscale sign-in, cross-device access and a sleeping laptop on a real tailnet
 - Physical iPhone, signing, notarization and installation from a published package
 - Archify and status boards on a physical phone, plus Archify generation through Copilot CLI

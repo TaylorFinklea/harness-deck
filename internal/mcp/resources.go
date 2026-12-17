@@ -6,23 +6,28 @@ import harnessdeck "github.com/TaylorFinklea/harness-deck"
 // during the initialize handshake. It explains *when* to use harness-deck and
 // points at the contract resource for the full schema — so it stays small and
 // can't drift from CONTRACT.md (the detail lives in the resource, not here).
-const instructions = `harness-deck is the user's local dashboard for AI coding work. Three jobs:
+const instructions = `harness-deck is the user's local dashboard for AI coding work.
+Use the current project's name and keep independent outcomes separate.
 
-• Publish a report (publish_report tool) to leave a durable record of major
-  work — a feature, refactor, audit, or investigation — or a multi-session
-  roadmap (set kind: "roadmap"). Skip trivial or exploratory work.
-• Ask a rich question with an interactive block (ask / decision / approval)
-  when the options carry too much context for a plain inline picker: a mock-up
-  to react to, a paragraph per option, or an answer that must survive a
-  context clear. The user answers in the dashboard; read it back with
-  get_responses. Don't use this for short, self-explanatory choices — ask
-  those in the harness's native inline picker.
-• Raise an alert (raise_alert) only when something needs the user's attention
-  and no report fits: a failing check, a stuck job, something only they can
-  fix. Use a stable key so repeats bump one alert instead of paging again, and
-  resolve it yourself (resolve_alert) when the condition clears. Call
-  check_alerts when you start work in a project: it returns instructions the
-  user left on alerts for an agent to act on.
+• Skip trivial updates. For substantial completed work (audit, feature,
+  investigation), publish_report with the result, evidence and any limits.
+  Keep routine reports quiet: status done, no interactive blocks. Use kind
+  "roadmap" for multi-session plans.
+• Use the harness picker for a simple immediate choice. When a choice needs
+  context or must survive the session, publish a separate awaiting-review
+  report with an ask, decision or approval. Include options and tradeoffs.
+  Keep its project, run and block IDs. On resuming, find it with list_reports
+  and read get_responses for that project and run. Match the block, check
+  the answer and note, and stay pending if unanswered. Apply only authorized
+  work. Verify the result before update_status done. Leave a quiet record in
+  Deck of the choice, what changed and how you checked it.
+• Interrupt with raise_alert for a current failure or blocker. Reuse one
+  stable key per condition. At session start use check_alerts scoped to the
+  project. This claims instructions, not completion. Comments are context
+  only. Investigate within scope, verify the actual outcome independently,
+  and reply on that same alert with the finding and evidence. Use note_alert
+  and leave it open if blocked or verification fails. Use resolve_alert
+  with a final note only when the condition is confirmed clear.
 
 For the full report schema and every block type, read the
 harness-deck://contract resource (or run ` + "`harness-deck contract`" + `).

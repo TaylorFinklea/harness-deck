@@ -16,7 +16,7 @@ func (s *Server) registerAlertTools() {
 	s.register(Tool{
 		Name: "raise_alert",
 		Description: "Raise an alert when something needs the user's attention (a failing check, a " +
-			"blocked job, a decision only they can make). Use sparingly: alerts page the user's " +
+			"blocked job, an incident needing intervention). Use sparingly: alerts page the user's " +
 			"phone. Raising again with the same key bumps the existing alert's count instead of " +
 			"paging again; raising on a resolved alert reopens it.",
 		InputSchema: map[string]any{
@@ -38,7 +38,7 @@ func (s *Server) registerAlertTools() {
 		Name: "check_alerts",
 		Description: "Return instructions the user left on alerts (\"ask the agent to do this\") that no " +
 			"agent has picked up yet, and mark them picked up. Call at the start of work in a " +
-			"project, and act on what it returns; then report back with note_alert or resolve_alert.",
+			"project. Pickup does not prove completion. Verify first, then reply on the same alert with note_alert or resolve_alert.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -66,7 +66,7 @@ func (s *Server) registerAlertTools() {
 
 	s.register(Tool{
 		Name:        "resolve_alert",
-		Description: "Resolve an alert once the condition is fixed, with an optional final note.",
+		Description: "Resolve only after verifying the condition has cleared. Include the finding and verification in the final note.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{

@@ -8,6 +8,35 @@ user a question whose answer comes back as a file.
 The full block vocabulary lives in [`CONTRACT.md`](../CONTRACT.md). This guide
 is the on-ramp.
 
+## Choosing what to publish
+
+Codex and Claude Code can use the same workflow through the local MCP server
+or the files and CLI described below. Keep unrelated outcomes separate.
+
+| Situation | What the user should see |
+|---|---|
+| Routine work in progress | Keep trivial updates in the terminal. |
+| Substantial work finished | A quiet report in Reports. Include the result, evidence and limits. Use `done` with no interactive blocks. |
+| A choice that needs context or must outlive the session | A separate `awaiting-review` report with the question, options and tradeoffs. Use the harness picker for short, immediate choices. |
+| A failing check or stuck job that needs attention now | One alert per condition. Reuse its key while it persists. |
+
+### Resuming work in a fresh session
+
+1. Check instructions with `check_alerts` scoped to your project. Reading them
+   claims them. A phone note adds context only. The desktop’s “Ask the agent”
+   can start work immediately in an available agent pane or through a configured
+   fixer. Otherwise the instruction waits in the mailbox for pickup.
+2. Find outstanding choices with `list_reports` and read `get_responses` using
+   the original project and run (and `repo_path` for an in-repo report). Match
+   the block ID, value and note. Leave unanswered choices pending.
+3. Act within the authorized scope and verify the outcome. For a configuration
+   change, read back the saved setting. For a backup, compare the restored
+   bytes with the source.
+4. Record the choice, change and verification in a quiet follow-up report and
+   mark the original decision done. For an incident, reply on the original
+   alert with the finding and evidence. Leave failed or unverified repairs
+   open with a note. Resolve only when the condition has cleared.
+
 ## What you're producing
 
 A **report** is a single JSON file (`report.json`) that describes one run of
@@ -340,9 +369,8 @@ asks don't re-fire.
 
 ## Raising an alert (when something needs the user now)
 
-Reports are records; **alerts** are interruptions. When a check fails, a job
-is stuck, or something only the user can fix comes up, raise an alert instead
-of (or as well as) writing a report:
+Raise an alert when a current failure needs attention. For example, a nightly
+backup could not complete.
 
 ```sh
 harness-deck alert raise --title "Nightly backup failed" --key nightly-backup \

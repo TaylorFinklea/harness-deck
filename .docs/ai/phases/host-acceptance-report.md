@@ -32,14 +32,10 @@ system-mode check rejected a tagged Tailscale identity with sharing off.
   choosing “South ridge” there, each desktop report and each responses.json
   showed just its own choice.
 
-**Open issue · “All Clear” during a failed sync.** Resolve both alerts, answer
-both questions and sync until the inbox is empty. Stop the laptop server,
-raise a new alert in its store with the CLI and relaunch the app. Inbox shows
-both “Laptop: couldn't sync” and “All Clear”. The new alert appears after
-restarting the server and refreshing. The empty state in
-[`FeedViews.swift`](../../../ios/HarnessDeck/Views/FeedViews.swift) checks
-whether syncing has finished, but a finished attempt can have failed. Reserve
-“All Clear” for a successful refresh of every host in the current filter.
+**Fixed in the [interactive trial](simulator-publishing-report.md).**
+An empty inbox could show “All Clear” while the laptop was offline. The
+app now requires a complete, successful refresh from every selected host.
+The trial also covered a new alert raised while the laptop was stopped.
 
 ## What passed
 
@@ -74,7 +70,10 @@ before enabling it. Keep real projects, fixers and destinations out of the test.
    remove test associations. Forgetting a helper identity and removing its
    tailnet record are separate destructive choices.
 
-## Publishing eval for co-design
+## Publishing evaluation
+
+See the [Codex and Claude Code results](simulator-publishing-report.md#agent-trials)
+for the completed isolated runs and negative controls. The original criteria follow.
 
 Give the agent an isolated backup job with a known failure, a unique run marker
 and a checkable result. Score report selection, thread identity, notification
