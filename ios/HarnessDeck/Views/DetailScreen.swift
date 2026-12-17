@@ -67,19 +67,19 @@ private struct DetailContent: View {
                             .font(.footnote)
                     }
                 }
+                if !detail.text.isEmpty {
+                    Section(model.item.id.kind == .alert ? "What happened" : "Report") {
+                        Text(verbatim: detail.text)
+                            .lineSpacing(4)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
                 switch model.item.content {
                 case .report:
                     ReportQuestions(detail: detail, model: model, hostName: hostName, onReview: review)
                 case .alert:
                     AlertActions(detail: detail, model: model, onReview: review)
-                }
-                if !detail.text.isEmpty {
-                    Section("Details") {
-                        Text(verbatim: detail.text)
-                            .font(.body)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
                 }
                 if !detail.notes.isEmpty {
                     Section("Notes") {
@@ -90,7 +90,8 @@ private struct DetailContent: View {
                 }
             }
         }
-        .refreshable { await model.load() }
+        .scrollDismissesKeyboard(.immediately)
+        .refreshable { await refreshDetail() }
         .disabled(model.isSending)
         .overlay {
             if model.isSending {
@@ -138,7 +139,7 @@ private struct DetailContent: View {
         var parts = [hostName, model.item.id.project]
         if case .report(let r) = model.item.content {
             if !r.harness.isEmpty { parts.append(r.harness) }
-            if !r.verdict.isEmpty { parts.append(r.verdict) } else if !r.status.isEmpty { parts.append(r.status) }
+            if !r.verdict.isEmpty { parts.append(r.verdict) } else if !r.status.isEmpty { parts.append(r.statusLabel) }
         }
         if let date = model.item.date { parts.append(date.formatted(date: .abbreviated, time: .shortened)) }
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
@@ -161,7 +162,13 @@ private struct DetailContent: View {
     }
 
     private func reload() {
-        Task { await model.load() }
+        Task { await refreshDetail() }
+    }
+
+    private func refreshDetail() async {
+        let id = model.item.hostRecordID
+        if app.states[id]?.error != nil { await app.refresh(id) }
+        await model.load()
     }
 }
 
@@ -226,6 +233,26 @@ private struct NoteRow: View {
     }
 }
 
+/// Multiline fields need an explicit way to reveal actions below the keyboard.
+private struct ResponseField: View {
+    let prompt: LocalizedStringKey
+    @Binding var text: String
+    @FocusState private var editing: Bool
+
+    var body: some View {
+        TextField(prompt, text: $text, axis: .vertical)
+            .focused($editing)
+            .toolbar {
+                if editing {
+                    ToolbarItemGroup(placement: .keyboard) {
+                        Spacer()
+                        Button("Done") { editing = false }
+                    }
+                }
+            }
+    }
+}
+
 // MARK: - Alert actions
 
 private struct AlertActions: View {
@@ -238,7 +265,7 @@ private struct AlertActions: View {
 
     var body: some View {
         Section {
-            TextField("Note (optional)", text: $note, axis: .vertical)
+            ResponseField(prompt: "Note (optional)", text: $note)
                 .lineLimit(1...6)
             ForEach(actions, id: \.self) { action in
                 Button {
@@ -257,6 +284,7 @@ private struct AlertActions: View {
         } header: {
             Text("Respond")
         } footer: {
+            Text("Notes add context to this alert. They don’t start an agent.")
             if actions.isEmpty, case .unknown = detail.state ?? .unknown("") {
                 Text("This alert is in a state the app doesn't recognise, so only notes can be added here.")
             }
@@ -308,7 +336,7 @@ private struct QuestionSection: View {
                 Label("This question type can only be answered on the dashboard.", systemImage: "info.circle")
                     .font(.footnote)
             case .text:
-                TextField("Your answer", text: $text, axis: .vertical)
+                ResponseField(prompt: "Your answer", text: $text)
                     .lineLimit(2...10)
                 reviewButton
             case .multi:
@@ -341,7 +369,7 @@ private struct QuestionSection: View {
     }
 
     private var noteField: some View {
-        TextField("Note (optional)", text: $note, axis: .vertical)
+        ResponseField(prompt: "Note (optional)", text: $note)
             .lineLimit(1...4)
     }
 

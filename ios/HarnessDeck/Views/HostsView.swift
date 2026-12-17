@@ -89,6 +89,12 @@ struct HostStatusLine: View {
             Label(error.localizedDescription, systemImage: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)
                 .lineLimit(3)
+            if state?.inbox?.isIncomplete == true {
+                Text("Only partial results are available.").foregroundStyle(.secondary)
+            }
+        } else if state?.inbox?.isIncomplete == true {
+            Label("Some items couldn’t be read. Try syncing again.", systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
         } else if let last = host.lastSync {
             Label("Synced \(last.formatted(.relative(presentation: .named)))", systemImage: "checkmark.circle")
                 .foregroundStyle(.secondary)
@@ -158,7 +164,7 @@ private struct HostDetailView: View {
     }
 }
 
-private struct AddHostView: View {
+struct AddHostView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var address = ""
@@ -182,7 +188,7 @@ private struct AddHostView: View {
                 } header: {
                     Text("Tailscale Address")
                 } footer: {
-                    Text("On the computer, open Hosts → Connection and turn on sharing. Enter the HTTPS address shown there, including :7420 for system Tailscale. Connect this iPhone to Tailscale as the same user.")
+                    Text("On the computer, turn on sharing in Hosts → Connection. Paste the full HTTPS address here, including the port if shown. Use the same Tailscale account on your iPhone.")
                 }
                 if let error {
                     Section {

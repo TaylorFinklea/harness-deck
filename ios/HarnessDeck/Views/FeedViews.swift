@@ -3,14 +3,14 @@ import SwiftUI
 
 struct InboxView: View {
     @Environment(AppModel.self) private var app
-    let showHosts: () -> Void
+    let addHost: () -> Void
     @State private var path: [FeedItem] = []
 
     var body: some View {
         NavigationStack(path: $path) {
             Group {
                 if app.hosts.isEmpty {
-                    NoHostsView(showHosts: showHosts)
+                    NoHostsView(addHost: addHost)
                 } else {
                     list
                 }
@@ -49,12 +49,19 @@ struct InboxView: View {
             }
         }
         .overlay {
-            if app.inboxAlerts.isEmpty && app.inboxQuestions.isEmpty && !app.isAnySyncing {
+            if app.inboxAlerts.isEmpty && app.inboxQuestions.isEmpty && app.hasFreshFeed {
                 ContentUnavailableView("All Clear", systemImage: "checkmark.circle",
-                                       description: Text("No open alerts or unanswered questions."))
+                                       description: Text(clearMessage))
             }
         }
         .refreshable { await app.refreshAll() }
+    }
+
+    private var clearMessage: String {
+        if let id = app.hostFilter, let host = app.host(id) {
+            return "No alerts or questions waiting on \(host.displayName)."
+        }
+        return "No open alerts or unanswered questions."
     }
 
     private var showHostNames: Bool { app.hosts.count > 1 && app.hostFilter == nil }
@@ -62,7 +69,7 @@ struct InboxView: View {
 
 struct ReportsView: View {
     @Environment(AppModel.self) private var app
-    let showHosts: () -> Void
+    let addHost: () -> Void
     @State private var query = ""
 
     private var filtered: [FeedItem] {
@@ -79,7 +86,7 @@ struct ReportsView: View {
         NavigationStack {
             Group {
                 if app.hosts.isEmpty {
-                    NoHostsView(showHosts: showHosts)
+                    NoHostsView(addHost: addHost)
                 } else {
                     List {
                         HostSyncNotices()
@@ -92,7 +99,7 @@ struct ReportsView: View {
                         }
                     }
                     .overlay {
-                        if filtered.isEmpty && !app.isAnySyncing {
+                        if filtered.isEmpty && app.hasFreshFeed {
                             if query.isEmpty {
                                 ContentUnavailableView("No Reports", systemImage: "doc.text",
                                                        description: Text("Reports your agents publish appear here."))
@@ -161,12 +168,24 @@ struct FeedRow: View {
         case .report(let r):
             if r.openAsks > 0 { parts.append(r.openAsks == 1 ? "1 question" : "\(r.openAsks) questions") }
             parts.append(r.project)
-            if !r.verdict.isEmpty { parts.append(r.verdict) } else if !r.status.isEmpty { parts.append(r.status) }
+            if !r.verdict.isEmpty { parts.append(r.verdict) } else if !r.status.isEmpty { parts.append(r.statusLabel) }
         }
         if showHost { parts.append(item.hostName) }
         if let date = item.date { parts.append(date.formatted(.relative(presentation: .named))) }
-        if item.isStale { parts.append("saved") }
+        if item.isStale { parts.append("last known") }
         return Text(parts.joined(separator: " · "))
+    }
+}
+
+extension ReportSummary {
+    var statusLabel: String {
+        switch status {
+        case "awaiting-review": "Awaiting review"
+        case "done": "Done"
+        case "draft": "Draft"
+        case "answered": "Answered"
+        default: status
+        }
     }
 }
 

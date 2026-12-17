@@ -137,10 +137,11 @@ public final class AppModel {
         }
         record.pinnedHostID = inbox.hostID
         record.serverName = inbox.name
-        record.lastSync = now()
+        let at = now()
+        if !inbox.isIncomplete { record.lastSync = at }
         do { try store?.saveHosts(hosts + [record]) } catch { throw .saveFailed }
         hosts.append(record)
-        apply(inbox, fetched: record.lastSync!, to: record.id)
+        apply(inbox, fetched: at, to: record.id)
         return record
     }
 
@@ -161,6 +162,15 @@ public final class AppModel {
     func identityFailed(_ id: UUID, error: APIError) {
         states[id]?.refreshID = UUID()
         states[id]?.syncing = false
+        states[id]?.authority = UUID()
+        states[id]?.error = error
+    }
+
+    /// A connection loss on a detail screen also makes the inbox stale.
+    /// Leave a newer inbox result and any existing identity warning alone.
+    func detailFailed(_ id: UUID, error: APIError, refreshID: UUID?) {
+        guard case .transport = error, !Task.isCancelled,
+              let state = states[id], state.refreshID == refreshID, state.error == nil else { return }
         states[id]?.authority = UUID()
         states[id]?.error = error
     }
@@ -199,7 +209,7 @@ public final class AppModel {
             }
             let at = now()
             if let i = hosts.firstIndex(where: { $0.id == id }) {
-                hosts[i].lastSync = at
+                if !inbox.isIncomplete { hosts[i].lastSync = at }
                 hosts[i].serverName = inbox.name
                 if hosts[i].pinnedHostID == nil { hosts[i].pinnedHostID = inbox.hostID }
             }
@@ -213,13 +223,14 @@ public final class AppModel {
 
     private func apply(_ inbox: InboxResponse, fetched: Date, to id: UUID) {
         var s = states[id] ?? HostState()
+        s.refreshID = UUID()
         s.inbox = inbox
         s.fetched = fetched
         s.fromCache = false
         s.error = nil
         s.syncing = false
         states[id] = s
-        if let host = host(id) {
+        if !inbox.isIncomplete, let host = host(id) {
             try? store?.saveCache(.init(fetched: fetched, inbox: inbox), for: host)
         }
     }
@@ -230,7 +241,7 @@ public final class AppModel {
 
     // MARK: Feeds
 
-    private var visibleHosts: [HostRecord] {
+    public var visibleHosts: [HostRecord] {
         guard let hostFilter else { return hosts }
         return hosts.filter { $0.id == hostFilter }
     }
@@ -283,6 +294,17 @@ public final class AppModel {
             if case .report = $0.content { return true }
             return false
         }.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
+    }
+
+    /// Only a verified inbox for every host in the current filter can
+    /// support an empty-state claim. A cached empty inbox proves nothing.
+    public var hasFreshFeed: Bool {
+        let visible = visibleHosts
+        return !visible.isEmpty && visible.allSatisfy { host in
+            guard let state = states[host.id], let pin = host.pinnedHostID,
+                  let inbox = state.inbox, inbox.hostID == pin, !inbox.isIncomplete else { return false }
+            return !state.syncing && !state.fromCache && state.error == nil
+        }
     }
 
     public var isAnySyncing: Bool { states.values.contains { $0.syncing } }

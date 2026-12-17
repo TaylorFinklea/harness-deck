@@ -31,6 +31,37 @@ ios/
     Tests/HarnessDeckKitTests/     XCTest; URLProtocol stubs, no network
 ```
 
+## Try two computers in Simulator
+
+With Xcode, XcodeGen, Go and Python 3 installed, run this from the repository root.
+
+```sh
+python3 ios/trial.py
+```
+
+The first build can take a minute. The command opens **Deck Trial** in a
+dedicated iPhone simulator. It prints two local desktop addresses and starts
+two real Go servers with disposable reports and alerts. Leave the terminal
+running. No Tailscale login or signing team is required.
+
+1. Open **Reports** to see a completed audit. In **Inbox**, choose a map for the
+   laptop. Check its desktop report.
+2. Type `laptop stop` in the terminal and refresh the app. The laptop’s saved
+   rows stay visible. Choose a different map for the homelab and check its desktop report.
+3. Type `laptop alert` while it is offline, then `laptop start`. Tap **Try Again**
+   to see the new failure. Repeat `laptop alert` with its confirmation open to
+   exercise the changed-item warning.
+4. Type `relaunch` to check saved answers. Use `quit` to stop both servers
+   and discard their temporary homes. Run again for a fresh trial.
+
+Both names accept `start`, `stop` and `alert`. For automated checks use
+`--headless --device <disposable-simulator-UDID>`. The trial uses its own
+bundle ID and cache. Only the Debug simulator build can map the two fixture
+names (`laptop.demo.ts.net` and `homelab.demo.ts.net`) to the local consoles.
+This exercises real storage and writes but skips tailnet DNS, TLS and peer
+authorization. Use only disposable content. The offline `-demo` preview
+described below still uses static examples.
+
 ## Build and test
 
 You need Xcode 16 or later (built here with Xcode 27.3), with XcodeGen

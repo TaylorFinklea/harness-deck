@@ -109,6 +109,14 @@ final class APIClientTests: XCTestCase {
         }
     }
 
+    func testConnectionFailuresOfferSpecificRecovery() async {
+        reg.on(host: Fixtures.hostName("mac"), reply: .fail(.serverCertificateHasBadDate))
+        await assertThrows(try await client.inbox(host: mac),
+                           .transport("Couldn’t verify the HTTPS connection. Run hdeck doctor on the computer."))
+        reg.on(host: Fixtures.hostName("mac"), reply: .fail(.notConnectedToInternet))
+        await assertThrows(try await client.inbox(host: mac), .transport("This iPhone is offline."))
+    }
+
     func testSendPostsJSONToEncodedPath() async throws {
         reg.on(host: Fixtures.hostName("mac"), reply: .json("{}"))
         let w = try WriteRequest.alert(project: "a b", id: "x/y", hostID: "h1", version: "v9", state: .open, action: .ack)
@@ -226,6 +234,103 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(relaunched.hosts.map(\.pinnedHostID), ["h1"])
         XCTAssertEqual(relaunched.reports.count, 1)
         XCTAssertEqual(relaunched.reports.first?.isStale, true)
+    }
+
+    func testEmptyFeedRequiresFreshResultsFromVisibleHosts() async throws {
+        let model = try makeModel()
+        XCTAssertFalse(model.hasFreshFeed)
+        for name in ["a", "b"] {
+            reg.on(host: Fixtures.hostName(name), reply: .json(Fixtures.inbox(hostID: name)))
+            try await model.addHost("\(name).tail-1234.ts.net")
+        }
+        XCTAssertTrue(model.hasFreshFeed)
+        let relaunched = try makeModel()
+        XCTAssertFalse(relaunched.hasFreshFeed, "saved empty summaries cannot establish All Clear")
+        let a = relaunched.hosts[0].id, b = relaunched.hosts[1].id
+        reg.on(host: Fixtures.hostName("b"), reply: .fail(.cannotConnectToHost))
+        await relaunched.refreshAll()
+        XCTAssertFalse(relaunched.hasFreshFeed)
+        XCTAssertTrue(relaunched.inboxAlerts.isEmpty && relaunched.inboxQuestions.isEmpty)
+        relaunched.hostFilter = a
+        XCTAssertTrue(relaunched.hasFreshFeed)
+        relaunched.hostFilter = b
+        XCTAssertFalse(relaunched.hasFreshFeed)
+        reg.on(host: Fixtures.hostName("b"), reply: .json(Fixtures.inbox(hostID: "b")))
+        await relaunched.refresh(b)
+        relaunched.hostFilter = nil
+        XCTAssertTrue(relaunched.hasFreshFeed)
+        relaunched.store?.clearCache(for: a)
+        let uncached = try makeModel()
+        uncached.hostFilter = a
+        XCTAssertFalse(uncached.hasFreshFeed)
+    }
+
+    func testFailedReportReadInvalidatesOnlyItsHostsEmptyInboxUntilSync() async throws {
+        let model = try makeModel()
+        let address = Fixtures.hostName("laptop")
+        let complete = Fixtures.inbox(hostID: "a", reports: #"[{"project":"p","run":"r","open_asks":0}]"#)
+        reg.on(host: address, reply: .json(complete))
+        let laptop = try await model.addHost(address)
+        reg.on(host: Fixtures.hostName("lab"), reply: .json(Fixtures.inbox(hostID: "b")))
+        let lab = try await model.addHost(Fixtures.hostName("lab"))
+        XCTAssertTrue(model.hasFreshFeed && model.inboxQuestions.isEmpty && model.inboxAlerts.isEmpty)
+        let report = try XCTUnwrap(model.reports.first)
+        reg.on(host: address, reply: .fail(.cannotConnectToHost))
+        await DetailModel(item: report, app: model).load()
+        XCTAssertFalse(model.hasFreshFeed)
+        XCTAssertTrue(model.reports.first?.isStale == true)
+        model.hostFilter = lab.id
+        XCTAssertTrue(model.hasFreshFeed)
+        model.hostFilter = nil
+        let old = model.states[laptop.id]?.refreshID
+        reg.on(host: address, reply: .json(complete))
+        await model.refresh(laptop.id)
+        XCTAssertTrue(model.hasFreshFeed)
+        model.detailFailed(laptop.id, error: .transport("older failure"), refreshID: old)
+        XCTAssertTrue(model.hasFreshFeed)
+    }
+
+    func testPartialFeedKeepsValidRowsAndLastCompleteCacheUntilRetry() async throws {
+        let model = try makeModel()
+        let address = Fixtures.hostName("a")
+        let empty = #"{"host_id":"a","reports":null,"alerts":null}"#
+        reg.on(host: address, reply: .json(empty))
+        let host = try await model.addHost(address)
+        XCTAssertTrue(model.hasFreshFeed)
+        let lastFullSync = try XCTUnwrap(host.lastSync)
+        for payload in [
+            #"{"host_id":"a","reports":null,"alerts":[false]}"#,
+            #"{"host_id":"a","reports":null,"alerts":[{}]}"#,
+            #"{"host_id":"a","reports":{},"alerts":null}"#,
+            #"{"host_id":"a","reports":null}"#,
+            #"{"host_id":"a","reports":[{"project":"p","run":"r","open_asks":"?"}],"alerts":null}"#
+        ] {
+            reg.on(host: address, reply: .json(payload))
+            await model.refresh(host.id)
+            XCTAssertFalse(model.hasFreshFeed, payload)
+            XCTAssertEqual(model.states[host.id]?.inbox?.isIncomplete, true)
+        }
+        reg.on(host: address, reply: .json(Fixtures.inbox(hostID: "a", alerts: "[null,\(Fixtures.alert)]")))
+        await model.refresh(host.id)
+        XCTAssertFalse(model.hasFreshFeed)
+        XCTAssertEqual(model.inboxAlerts.count, 1)
+        let item = try XCTUnwrap(model.inboxAlerts.first)
+        reg.on(host: address, reply: .fail(.cannotConnectToHost))
+        await DetailModel(item: item, app: model).load()
+        XCTAssertNotNil(model.states[host.id]?.error)
+        XCTAssertEqual(model.states[host.id]?.inbox?.isIncomplete, true)
+        XCTAssertEqual(model.inboxAlerts.first?.isStale, true)
+        XCTAssertFalse(model.hasFreshFeed)
+        XCTAssertEqual(model.store?.loadCache(for: host)?.inbox.alerts.count, 0)
+        XCTAssertEqual(model.host(host.id)?.lastSync, lastFullSync)
+        reg.on(host: address, reply: .json(empty))
+        await model.refresh(host.id)
+        XCTAssertTrue(model.hasFreshFeed)
+        XCTAssertGreaterThan(try XCTUnwrap(model.host(host.id)?.lastSync), lastFullSync)
+        reg.on(host: Fixtures.hostName("b"), reply: .json(#"{"host_id":"b","reports":null,"alerts":false}"#))
+        let incomplete = try await model.addHost(Fixtures.hostName("b"))
+        XCTAssertNil(incomplete.lastSync)
+        XCTAssertNil(try makeModel().host(incomplete.id)?.lastSync)
     }
 
     func testAddHostFailuresSaveNothing() async throws {
@@ -428,6 +533,7 @@ final class DetailModelTests: XCTestCase {
         let ok = await model.submit(write)
         XCTAssertFalse(ok)
         XCTAssertTrue(model.isLocked)
+        XCTAssertFalse(app.hasFreshFeed)
         XCTAssertFalse(model.canWrite)
         guard case .uncertain = model.banner else { return XCTFail("\(String(describing: model.banner))") }
         let replayed = await model.submit(write)
@@ -499,3 +605,23 @@ final class DetailModelTests: XCTestCase {
         XCTAssertFalse(model.canWrite)
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+final class SimulatorTrialTests: XCTestCase {
+    func testOnlyTwoFixedConsoleRoutesAndPins() throws {
+        let a = String(repeating: "a", count: 32), b = String(repeating: "b", count: 32)
+        let trial = SimulatorTrial(laptop: .init(port: 31001, id: a), homelab: .init(port: 31002, id: b))
+        var host = HostRecord(baseURL: try HostAddress.normalize("laptop.demo.ts.net"))
+        let request = try trial.request(.report(project: "p", run: "a/b"), host: host)
+        XCTAssertEqual(request.url?.absoluteString, "http://127.0.0.1:31001/api/local/hosts/\(a)/reports/p/a%2Fb")
+        XCTAssertThrowsError(try trial.displayName(for: host, receivedID: b))
+        XCTAssertThrowsError(try trial.request(.alert(project: "..", id: "a"), host: host))
+        host.baseURL = try HostAddress.normalize("external.demo.ts.net")
+        XCTAssertThrowsError(try trial.request(.inbox, host: host))
+        host.baseURL = try HostAddress.normalize("homelab.demo.ts.net")
+        XCTAssertEqual(try trial.displayName(for: host, receivedID: b), "Homelab")
+        host.pinnedHostID = a
+        XCTAssertThrowsError(try trial.request(.inbox, host: host))
+    }
+}
+#endif

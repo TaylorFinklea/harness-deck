@@ -16,6 +16,8 @@ public struct InboxResponse: Codable, Equatable, Sendable {
     public var name: String
     public var reports: [ReportSummary]
     public var alerts: [AlertSummary]
+    /// Keep readable rows, but never infer an empty inbox from a partial response.
+    public private(set) var isIncomplete = false
 
     public init(hostID: String, name: String, reports: [ReportSummary] = [], alerts: [AlertSummary] = []) {
         self.hostID = hostID
@@ -32,8 +34,11 @@ public struct InboxResponse: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         hostID = c.lenientString(.hostID)
         name = c.lenientString(.name)
-        reports = c.lenientArray(.reports)
-        alerts = c.lenientArray(.alerts)
+        var dropped = false
+        reports = c.inboxRows(.reports, dropped: &dropped)
+        alerts = c.inboxRows(.alerts, dropped: &dropped)
+        isIncomplete = dropped || reports.contains { !$0.isAddressable || !$0.hasAskCount }
+            || alerts.contains { !$0.isAddressable }
     }
 }
 
@@ -46,6 +51,7 @@ public struct ReportSummary: Codable, Equatable, Hashable, Sendable {
     public var status: String
     public var verdict: String
     public var openAsks: Int
+    fileprivate var hasAskCount = true
 
     public init(project: String, run: String, title: String = "", created: String = "",
                 harness: String = "", status: String = "", verdict: String = "", openAsks: Int = 0) {
@@ -73,7 +79,9 @@ public struct ReportSummary: Codable, Equatable, Hashable, Sendable {
         harness = c.lenientString(.harness)
         status = c.lenientString(.status)
         verdict = c.lenientString(.verdict)
-        openAsks = max(0, c.lenientInt(.openAsks))
+        let count = Int(c.lenientString(.openAsks))
+        hasAskCount = (count ?? -1) >= 0
+        openAsks = max(0, count ?? 0)
     }
 
     public var createdDate: Date? { RFC3339.parse(created) }
@@ -324,11 +332,23 @@ extension KeyedDecodingContainer {
         guard let lossy = try? decodeIfPresent(LossyArray<T>.self, forKey: key) else { return [] }
         return lossy.elements
     }
+
+    func inboxRows<T: Decodable>(_ key: Key, dropped: inout Bool) -> [T] {
+        // Go encodes a nil slice as null. A missing or unreadable field is different.
+        if (try? decodeNil(forKey: key)) == true { return [] }
+        guard let rows = try? decode(LossyArray<T>.self, forKey: key) else {
+            dropped = true
+            return []
+        }
+        if rows.dropped { dropped = true }
+        return rows.elements
+    }
 }
 
-/// Decodes an array, silently dropping elements that fail to decode.
+/// Decodes an array while tracking whether any element failed to decode.
 struct LossyArray<T: Decodable>: Decodable {
     var elements: [T]
+    var dropped = false
 
     /// Accepts any JSON value without reading it, so decoding it always
     /// succeeds and advances the container past a bad element.
@@ -342,8 +362,9 @@ struct LossyArray<T: Decodable>: Decodable {
         while !c.isAtEnd {
             if let v = try? c.decode(T.self) {
                 out.append(v)
-            } else if (try? c.decode(Skip.self)) == nil {
-                break // cannot advance; stop rather than loop
+            } else {
+                dropped = true
+                if (try? c.decode(Skip.self)) == nil { break }
             }
         }
         elements = out

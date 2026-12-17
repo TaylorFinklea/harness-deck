@@ -7,6 +7,18 @@ struct HarnessDeckApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        #if DEBUG && targetEnvironment(simulator)
+        if Bundle.main.bundleIdentifier == "dev.finklea.harnessdeck.trial" {
+            guard let url = Bundle.main.url(forResource: "Trial", withExtension: "json"),
+                  let data = try? Data(contentsOf: url),
+                  let trial = try? JSONDecoder().decode(SimulatorTrial.self, from: data),
+                  let model = try? trial.model() else {
+                fatalError("Invalid trial setup. Run ios/trial.py again.")
+            }
+            _app = State(initialValue: model)
+            return
+        }
+        #endif
         #if DEBUG
         // Synthetic, in-process data for screenshots and UI checks.
         if ProcessInfo.processInfo.arguments.contains("-demo") {

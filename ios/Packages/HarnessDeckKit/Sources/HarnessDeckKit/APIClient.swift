@@ -72,6 +72,14 @@ public final class APIClient: Sendable {
     public static let maxResponseBytes = 4 * 1024 * 1024
 
     let session: URLSession
+    #if DEBUG && targetEnvironment(simulator)
+    private let trial: SimulatorTrial?
+
+    init(trial: SimulatorTrial) {
+        self.trial = trial
+        session = URLSession(configuration: Self.hardenedConfiguration(), delegate: RedirectBlocker(), delegateQueue: nil)
+    }
+    #endif
 
     public static func hardenedConfiguration() -> URLSessionConfiguration {
         let c = URLSessionConfiguration.ephemeral
@@ -91,6 +99,9 @@ public final class APIClient: Sendable {
     }
 
     public init(configuration: URLSessionConfiguration = APIClient.hardenedConfiguration()) {
+        #if DEBUG && targetEnvironment(simulator)
+        trial = nil
+        #endif
         session = URLSession(configuration: configuration, delegate: RedirectBlocker(), delegateQueue: nil)
     }
 
@@ -99,7 +110,10 @@ public final class APIClient: Sendable {
     // MARK: Reads
 
     public func inbox(host: HostRecord) async throws(APIError) -> InboxResponse {
-        let resp: InboxResponse = try await get(.inbox, host: host)
+        var resp: InboxResponse = try await get(.inbox, host: host)
+        #if DEBUG && targetEnvironment(simulator)
+        if let trial { resp.name = try trial.displayName(for: host, receivedID: resp.hostID) }
+        #endif
         try Self.checkIdentity(resp.hostID, pinned: host.pinnedHostID)
         return resp
     }
@@ -138,6 +152,9 @@ public final class APIClient: Sendable {
     }
 
     private func request(_ path: APIPath, host: HostRecord) throws(APIError) -> URLRequest {
+        #if DEBUG && targetEnvironment(simulator)
+        if let trial { return try trial.request(path, host: host) }
+        #endif
         guard let url = try? path.url(relativeTo: host.baseURL), url.scheme == "https" else { throw .badRequest }
         var req = URLRequest(url: url)
         req.cachePolicy = .reloadIgnoringLocalCacheData
@@ -174,14 +191,23 @@ public final class APIClient: Sendable {
         } catch let error as APIError {
             throw error
         } catch let error as URLError {
-            if error.code == .cancelled { throw .transport("The request was cancelled.") }
-            throw .transport(error.localizedDescription)
+            switch error.code {
+            case .cancelled: throw .transport("The request was cancelled.")
+            case .timedOut: throw .transport("The host took too long to respond. Try again.")
+            case .notConnectedToInternet: throw .transport("This iPhone is offline.")
+            case .cannotFindHost, .dnsLookupFailed:
+                throw .transport("Check the host address and your Tailscale connection.")
+            case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
+                 .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid:
+                throw .transport("Couldn’t verify the HTTPS connection. Run hdeck doctor on the computer.")
+            default: throw .transport("Check your connection and make sure the computer is awake and sharing.")
+            }
         } catch {
-            throw .transport(error.localizedDescription)
+            throw .transport("Check your connection and try again.")
         }
         guard let http = response as? HTTPURLResponse else { throw .malformed }
         // Belt and braces: the answer must come from the URL that was asked.
-        if let got = http.url, got.host() != req.url?.host() || got.scheme != "https" { throw .redirected }
+        guard http.url == req.url else { throw .redirected }
         switch http.statusCode {
         case 200:
             // The API promises a JSON object on success.

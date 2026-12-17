@@ -6,20 +6,22 @@ enum AppTab: Hashable { case inbox, reports, hosts }
 struct RootView: View {
     @Environment(AppModel.self) private var app
     @State private var tab: AppTab = .inbox
+    @State private var adding = false
 
     var body: some View {
         TabView(selection: $tab) {
-            InboxView(showHosts: { tab = .hosts })
+            InboxView(addHost: { adding = true })
                 .tabItem { Label("Inbox", systemImage: "tray") }
                 .badge(app.inboxAlerts.count + app.inboxQuestions.count)
                 .tag(AppTab.inbox)
-            ReportsView(showHosts: { tab = .hosts })
+            ReportsView(addHost: { adding = true })
                 .tabItem { Label("Reports", systemImage: "doc.text") }
                 .tag(AppTab.reports)
             HostsView()
                 .tabItem { Label("Hosts", systemImage: "desktopcomputer") }
                 .tag(AppTab.hosts)
         }
+        .sheet(isPresented: $adding) { AddHostView() }
     }
 }
 
@@ -52,25 +54,39 @@ struct HostFilterMenu: View {
     }
 }
 
-/// Explains, per host, when what's on screen is not fresh: a host that
-/// failed its last sync or whose data so far comes only from the cache.
+/// Explains which hosts have missing, incomplete or cached results.
 struct HostSyncNotices: View {
     @Environment(AppModel.self) private var app
 
     private var notices: [(HostRecord, HostState)] {
-        app.hosts
-            .filter { app.hostFilter == nil || app.hostFilter == $0.id }
-            .compactMap { host in
-                guard let s = app.states[host.id], !s.syncing, s.error != nil || s.fromCache else { return nil }
-                return (host, s)
-            }
+        app.visibleHosts.compactMap { host in
+            let state = app.states[host.id] ?? HostState()
+            guard state.syncing || state.error != nil || state.fromCache || state.inbox?.isIncomplete != false
+            else { return nil }
+            return (host, state)
+        }
     }
 
     var body: some View {
         if !notices.isEmpty {
             Section {
                 ForEach(notices, id: \.0.id) { host, state in
-                    HostNoticeRow(host: host, state: state)
+                    if state.syncing || (state.error == nil && state.inbox == nil) {
+                        HStack {
+                            ProgressView()
+                            Text("Checking \(host.displayName)…").foregroundStyle(.secondary)
+                        }
+                    } else {
+                        VStack(alignment: .leading, spacing: 12) {
+                            HostNoticeRow(host: host, state: state)
+                            Button("Try Again", systemImage: "arrow.clockwise") {
+                                Task { await app.refresh(host.id) }
+                            }
+                            .font(.subheadline)
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("Retry \(host.displayName)")
+                        }
+                    }
                 }
             }
         }
@@ -81,17 +97,26 @@ private struct HostNoticeRow: View {
     let host: HostRecord
     let state: HostState
 
+    private var partial: Bool { state.inbox?.isIncomplete == true }
+    private var warning: Bool { partial || state.error != nil }
+
     var body: some View {
         Label {
             VStack(alignment: .leading, spacing: 2) {
-                Text(state.error == nil ? "\(host.displayName): showing saved data" : "\(host.displayName): couldn't sync")
+                Text(warning ? "\(host.displayName): couldn't sync" : "\(host.displayName): showing saved data")
                     .font(.subheadline.weight(.semibold))
                 Group {
                     if let error = state.error {
-                        Text(error.localizedDescription)
+                        if case .transport(let reason) = error {
+                            Text(verbatim: reason)
+                        } else {
+                            Text(error.localizedDescription)
+                        }
                     }
-                    if let fetched = state.fetched {
-                        Text("Last synced \(fetched.formatted(.relative(presentation: .named)))")
+                    if partial {
+                        Text("Showing partial results. Some items couldn’t be read.")
+                    } else if let fetched = state.fetched {
+                        Text("Showing saved results from \(fetched.formatted(.relative(presentation: .named))).")
                     } else {
                         Text("Never synced")
                     }
@@ -100,8 +125,8 @@ private struct HostNoticeRow: View {
                 .foregroundStyle(.secondary)
             }
         } icon: {
-            Image(systemName: state.error == nil ? "clock.arrow.circlepath" : "exclamationmark.triangle.fill")
-                .foregroundStyle(state.error == nil ? Color.secondary : Color.orange)
+            Image(systemName: warning ? "exclamationmark.triangle.fill" : "clock.arrow.circlepath")
+                .foregroundStyle(warning ? Color.orange : Color.secondary)
         }
         .accessibilityElement(children: .combine)
     }
@@ -109,15 +134,15 @@ private struct HostNoticeRow: View {
 
 /// Shared empty state for when no host has been added yet.
 struct NoHostsView: View {
-    let showHosts: () -> Void
+    let addHost: () -> Void
 
     var body: some View {
         ContentUnavailableView {
-            Label("No Hosts", systemImage: "desktopcomputer")
+            Label("Connect a Computer", systemImage: "desktopcomputer")
         } description: {
-            Text("Add a computer’s Tailscale address to see its Harness Deck reports and alerts.")
+            Text("Read reports and answer your agents here. Add each computer separately so you can reach the others when one goes offline.")
         } actions: {
-            Button("Add a Host", action: showHosts)
+            Button("Add Host", action: addHost)
                 .buttonStyle(.borderedProminent)
         }
     }

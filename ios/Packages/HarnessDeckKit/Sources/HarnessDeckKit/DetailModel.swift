@@ -59,6 +59,7 @@ public final class DetailModel {
     public func load() async {
         guard let app, let host = app.host(item.hostRecordID), !isLoading, !isSending else { return }
         let initial = app.states[host.id]?.authority
+        let refreshID = app.states[host.id]?.refreshID
         isLoading = true
         defer { isLoading = false }
         do {
@@ -76,7 +77,7 @@ public final class DetailModel {
             case .identityMismatch, .missingIdentity:
                 app.identityFailed(host.id, error: error)
             default:
-                break
+                app.detailFailed(host.id, error: error, refreshID: refreshID)
             }
             // Keep showing a previously loaded detail, but only as context:
             // a lock stays until a read succeeds.
@@ -105,6 +106,7 @@ public final class DetailModel {
         guard let app, let host = app.host(item.hostRecordID), canWrite,
               write.body["version"] == .string(detail?.version ?? "") else { return false }
         isSending = true
+        let refreshID = app.states[host.id]?.refreshID
         banner = nil
         do {
             try await app.client.send(write, host: host)
@@ -120,6 +122,7 @@ public final class DetailModel {
                 banner = .conflict
                 await load()
             case let e where e.outcomeUncertain:
+                app.detailFailed(host.id, error: e, refreshID: refreshID)
                 isLocked = true
                 banner = .uncertain(e.errorDescription ?? "")
             default:
