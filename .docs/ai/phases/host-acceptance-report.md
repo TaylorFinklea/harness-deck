@@ -1,12 +1,45 @@
 # Multi-host acceptance and publishing checks
 
-16 December 2026 · Local verification
+16–17 December 2026 · Local verification
 
 **A stopped laptop left the homelab usable.** Two independent Go processes held
 identical project, report, question and alert IDs in separate temporary homes.
-The browser and the iPhone client library on macOS used loopback test transports.
-This exercised the real stores, API handlers and client models. Tailnet access,
-physical sleep and phone operation remain open.
+The browser, Swift client library and native app in iPhone Simulator used
+loopback test transports. This exercised the real stores, API handlers, client
+models and SwiftUI screens. Live tailnet access, physical sleep and operation
+on an iPhone remain open.
+
+## iPhone Simulator · 17 December
+
+All 55 tests passed on an iPhone 15 Pro simulator running iOS 27.2 with a clean
+copy of the app and package. For the separate interactive check, a temporary
+build used its own bundle ID and a test-only URLProtocol adapter. It routed
+two fixture addresses to the local Go consoles and supplied distinct display
+names. This bypassed private DNS, TLS and peer authorization. A separate
+system-mode check rejected a tagged Tailscale identity with sharing off.
+
+- Added both hosts through the app. Identical alerts and questions stayed
+  separate. Routine reports appeared in Reports and stayed out of Inbox.
+- Raised the same alert again with its confirmation open. The old action
+  failed, both alerts remained open and a fresh confirmation acknowledged
+  only the homelab alert.
+- Stopped the laptop process and relaunched the app. Its saved rows remained
+  visible. Opening its report offered a retry and no answer controls. Dismissing
+  the homelab confirmation wrote nothing. Sending it recorded “North loop”.
+- Returned the homelab's identity at the laptop address. The app warned of
+  a different server and preserved the saved laptop rows. Restarting the
+  original laptop restored sync with its question still unanswered. After
+  choosing “South ridge” there, each desktop report and each responses.json
+  showed just its own choice.
+
+**Open issue · “All Clear” during a failed sync.** Resolve both alerts, answer
+both questions and sync until the inbox is empty. Stop the laptop server,
+raise a new alert in its store with the CLI and relaunch the app. Inbox shows
+both “Laptop: couldn't sync” and “All Clear”. The new alert appears after
+restarting the server and refreshing. The empty state in
+[`FeedViews.swift`](../../../ios/HarnessDeck/Views/FeedViews.swift) checks
+whether syncing has finished, but a finished attempt can have failed. Reserve
+“All Clear” for a successful refresh of every host in the current filter.
 
 ## What passed
 
@@ -20,6 +53,9 @@ physical sleep and phone operation remain open.
 | Projects | Checked light and dark themes in Chromium. The layout test covers a future date, stale warning and long note at 320, 390, 768 and 1440 pixels. |
 
 ## Live acceptance still needed
+
+Keep testing in Simulator for now. Defer the following checks until a build
+is ready for hands-on testing with a separate Tailscale setup.
 
 Use two approved machines, a disposable project on each and a development iPhone
 build with its own identity. Record existing modes and sharing first. Check

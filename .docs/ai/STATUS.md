@@ -1,5 +1,5 @@
 # Harness Deck status
-As of 2026-12-16
+As of 2026-12-17
 
 ## Shipped
 ### [done] Reports and dashboard
@@ -18,13 +18,14 @@ As of 2026-12-16
 - Choose local access, built-in Tailscale or system Tailscale in Hosts
 - Read and answer work from a laptop and homelab independently
 - Keep the last summaries visible when one host goes offline
-> Browser and Swift clients passed a local two-host test with a stopped laptop process
+> The iPhone Simulator answered homelab work while the laptop was offline. Both dashboards showed the correct answers.
 ### [done] Archify reports
 - Import diagrams and explainers or collect them from enabled projects
 - Explore saved versions on desktop and phone
 > Codex and Claude Code diagrams collected locally and opened in a phone-sized browser
 ### [now] Release checks
-- Check private sharing on two machines and a physical iPhone
+- Fix the iPhone inbox showing “All Clear” when a host could not sync
+- Keep testing in Simulator until the app is ready for a physical phone and a separate Tailscale setup
 - Verify the signed package and service upgrade
 > Local Mac and Linux packages contain both executables
 ### [next] Agent publishing
@@ -36,7 +37,6 @@ As of 2026-12-16
 ### [later] Tickets view in place of the Beads backlog
 
 ## Needs you
-- Choose the two hosts and iPhone for a live test
 - Try a real fixer and session hook for Alerts on your Mac
 - Co-design the agent publishing eval
 
