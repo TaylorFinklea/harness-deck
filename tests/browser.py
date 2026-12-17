@@ -70,6 +70,28 @@ class BrowserTests(unittest.TestCase):
         cls.playwright.stop()
         cls.build_dir.cleanup()
 
+    def start_server(self, root):
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1', 0))
+            port = sock.getsockname()[1]
+        config = {'central_dir': str(root / 'reports'), 'scan_roots': [str(root / 'projects')],
+                  'bind': '127.0.0.1', 'port': port}
+        path = root / 'config.json'
+        path.write_text(json.dumps(config))
+        server = subprocess.Popen([self.binary, 'serve'], env={**os.environ, 'HARNESS_DECK_CONFIG': str(path), 'HOME': str(root)},
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(self.stop_server, server)
+        url = f'http://127.0.0.1:{port}'
+        for _ in range(150):
+            try:
+                with urllib.request.urlopen(url + '/api/reports', timeout=1):
+                    return server, url
+            except OSError:
+                if server.poll() is not None:
+                    self.fail('Fixture server exited before startup')
+                time.sleep(.05)
+        self.fail('Fixture server never became ready')
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='hdeck-browser-')
         self.addCleanup(self.tmp.cleanup)
@@ -78,27 +100,7 @@ class BrowserTests(unittest.TestCase):
         for manifest in (self.root / 'reports').glob('*/*/report.json'):
             result = subprocess.run([self.binary, 'validate', str(manifest)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-        with socket.socket() as sock:
-            sock.bind(('127.0.0.1', 0))
-            port = sock.getsockname()[1]
-        config = {'central_dir': str(self.root / 'reports'), 'scan_roots': [str(self.root / 'projects')],
-                  'bind': '127.0.0.1', 'port': port}
-        path = self.root / 'config.json'
-        path.write_text(json.dumps(config))
-        self.server = subprocess.Popen([self.binary, 'serve'], env={**os.environ, 'HARNESS_DECK_CONFIG': str(path), 'HOME': str(self.root)},
-                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.addCleanup(self.stop_server)
-        self.url = f'http://127.0.0.1:{port}'
-        for _ in range(150):
-            try:
-                with urllib.request.urlopen(self.url + '/api/reports', timeout=1):
-                    break
-            except OSError:
-                if self.server.poll() is not None:
-                    self.fail('Fixture server exited before startup')
-                time.sleep(.05)
-        else:
-            self.fail('Fixture server never became ready')
+        _, self.url = self.start_server(self.root)
         self.context = self.browser.new_context(viewport={'width': 1440, 'height': 960}, color_scheme='dark',
                                                reduced_motion='reduce', service_workers='block')
         self.addCleanup(self.context.close)
@@ -125,16 +127,99 @@ class BrowserTests(unittest.TestCase):
         response = json.loads((self.root / 'reports/zeta/newest/responses.json').read_text())
         self.assertEqual(response['responses']['ask-0']['value'], 'Incremental rollout')
 
+    def test_hosts_same_item_survives_peer_restart(self):
+        # Two real stores, deliberately identical project, run and block IDs.
+        # Replace only discovery and the private network hop with loopback.
+        laptop = self.root / 'laptop'
+        seed(laptop)
+        peer, address = self.start_server(laptop)
+        with urllib.request.urlopen(address + '/api/local/network') as response:
+            peer_id = json.load(response)['host_id']
+        with urllib.request.urlopen(self.url + '/api/local/network') as response:
+            network = json.load(response)
+        network.update(mode='system', name='homelab', onboarding=False,
+                       peers=[{'id': peer_id, 'name': 'laptop', 'url': 'https://laptop.example.ts.net'}])
+
+        def forward(route):
+            if peer.poll() is not None:
+                route.fulfill(status=502, body='peer unavailable')
+                return
+            req = route.request
+            headers = {'Origin': address, 'X-Hdeck-Local': '1', 'Content-Type': 'application/json'}
+            route.fulfill(response=self.context.request.fetch(
+                address + req.url[len(self.url):], method=req.method, headers=headers, data=req.post_data_buffer))
+
+        self.page.route('**/api/local/network', lambda route: route.fulfill(json=network))
+        self.page.route(f'**/api/local/hosts/{peer_id}/**', forward)
+        self.page.goto(self.url + '/?v=hosts', wait_until='domcontentloaded')
+        rows = self.page.locator('.hx-row').filter(has_text='Keyboard navigation review')
+        expect(rows).to_have_count(2)
+        remote = rows.filter(has_text='laptop')
+        remote.click()
+        detail = self.page.locator('.hx-detail')
+        send = detail.get_by_role('button', name='send answer')
+        detail.get_by_text('Full rollout', exact=True).click()
+        expect(send).to_be_enabled()
+        self.stop_server(peer)
+        refresh = self.page.get_by_role('button', name='Refresh every host')
+        refresh.click()
+        expect(self.page.locator('.hx-host.st-offline')).to_contain_text('laptop')
+        expect(send).to_be_disabled()
+        rows.filter(has_text='homelab').click()
+        choice = detail.get_by_role('radio', name='Full rollout')
+        expect(choice).to_be_checked(checked=False)
+        detail.get_by_text('Incremental rollout', exact=True).click()
+        send.click()
+        expect(detail).to_contain_text('homelab confirmed it.')
+        response = Path('reports/zeta/newest/responses.json')
+        self.assertFalse((laptop / response).exists())
+
+        peer, address = self.start_server(laptop)
+        refresh.click()
+        expect(self.page.locator('.hx-host.st-ok')).to_have_count(2)
+        expect(remote).to_have_count(1)
+        remote.click()
+        expect(choice).to_be_checked()
+        self.assertFalse((laptop / response).exists())
+        send.click()
+        expect(detail).to_contain_text('laptop confirmed it.')
+        for root, choice in [(self.root, 'Incremental rollout'), (laptop, 'Full rollout')]:
+            answers = json.loads((root / response).read_text())['responses']
+            self.assertEqual(answers['ask-0']['value'], choice)
+
+    def test_project_status_layout(self):
+        # A remote author's date can be ahead of the viewer's calendar day.
+        board = self.root / 'projects/alpha/.docs/ai/STATUS.md'
+        board.write_text('# Atlas\nAs of 2099-01-01\n## Release\n### [now] Offline maps\n'
+                         f'> {"x" * 110}\n## Needs you\n- Choose the default region\n')
+        older = self.root / 'projects/zeta'
+        (older / '.git/logs').mkdir(parents=True)
+        (older / '.git/logs/HEAD').touch()
+        (older / '.docs/ai/STATUS.md').write_text('# Zeta\nAs of 2001-01-01\n## Plans\n### [next] Route preview\n')
+        self.page.emulate_media(color_scheme='light')
+        self.page.goto(self.url + '/?v=projects', wait_until='domcontentloaded')
+        expect(self.page.locator('.sb-row-age').filter(has_text='dated ahead of today')).to_have_count(1)
+        expect(self.page.locator('.sb-meta .sb-flag.warn')).to_be_visible()
+        expect(self.page.locator('.sb-card.sb-now')).to_contain_text('Offline maps')
+        expect(self.page.locator('.view-tab[data-view="hosts"]')).to_be_visible()
+        for width in (1440, 768, 390, 320):
+            self.page.set_viewport_size({'width': width, 'height': 844})
+            self.assertLessEqual(self.page.evaluate('document.documentElement.scrollWidth'), width)
+            for item in self.page.locator('.sb-row, .sb-meta, .sb-card, .sb-list').all():
+                self.assertTrue(item.evaluate('el => el.scrollWidth <= el.clientWidth'))
+
     def tearDown(self):
         self.assertEqual(self.errors, [], 'Uncaught browser errors')
 
-    def stop_server(self):
-        self.server.terminate()
+    def stop_server(self, server):
+        if server.poll() is not None:
+            return
+        server.terminate()
         try:
-            self.server.wait(timeout=5)
+            server.wait(timeout=5)
         except subprocess.TimeoutExpired:
-            self.server.kill()
-            self.server.wait()
+            server.kill()
+            server.wait()
 
     def keys(self, *keys):
         for key in keys:

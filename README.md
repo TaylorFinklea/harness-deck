@@ -27,30 +27,27 @@ when the renderer changes:
 
 ![A rendered harness-deck report](docs/screenshots/report.png)
 
-The projects view auto-discovers every project under your `scan_roots` (e.g.
-`~/git`, matched by configurable `project_markers`) and shows each one's
-`.docs/ai/current-state.md` and `roadmap.md` when present, alongside any
-reports published with `kind: "roadmap"`. A "tracked
-projects" panel lets you uncheck the ones you don't care to follow:
+The **Projects** view shows what's in progress across your repositories.
+Each project's `.docs/ai/STATUS.md` becomes a board with phase cards,
+decisions that need you, recent deliveries and outstanding checks.
+Run `hdeck status new` to print a starter and `hdeck status check .` to
+validate it with the same parser the board uses. Keep the file to 60 lines
+and each card to six bullets. Text fields can have up to 120 characters.
 
-A project with a `.docs/ai/STATUS.md` also gets a status board: lanes of
-phase cards (done, now, next, later, frozen), what needs you, what was
-recently delivered, and what is not verified. The file is plain Markdown in a
-strict format (at most 60 lines, six bullets a card, 120 characters a line):
-`hdeck status new` prints a starter and `hdeck status check`
-validates it with the same parser the board uses.
+![Three project roadmaps and the Atlas release board with four phases and a pending map choice](docs/screenshots/projects.png)
 
-![The harness-deck projects view](docs/screenshots/projects.png)
+Set `scan_roots` and `project_markers` to control discovery. Use **Tracked
+projects** to hide individual projects. Existing `current-state.md` and
+`roadmap.md` files under `.docs/ai/` and reports with `kind: "roadmap"`
+remain visible when present.
 
 ## Status
 
 Actively developed and used daily by its author. Releases ship via Homebrew,
 the manifest contract is versioned (`harness-deck/report@1`), and a stale
 binary degrades gracefully rather than breaking when the schema grows. Expect
-fast iteration on the UI before v1. See
-[`.docs/ai/roadmap.md`](.docs/ai/roadmap.md) for the plan and
-[`.docs/ai/current-state.md`](.docs/ai/current-state.md) for the latest
-breadcrumb.
+fast iteration on the UI before v1. See the
+[project status board](.docs/ai/STATUS.md) for current work and verification gaps.
 
 ## How it works
 
