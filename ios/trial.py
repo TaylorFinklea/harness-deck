@@ -98,7 +98,7 @@ class Console:
                  "--title", "Nightly backup failed", "--source", "backup-check",
                  "--detail", "The archive failed its checksum. The previous backup is still available.")
 
-    def seed(self):
+    def seed(self, testing=False):
         def report(key, title, status, blocks):
             path = self.reports / "atlas" / key / "report.json"
             path.parent.mkdir(parents=True)
@@ -111,8 +111,11 @@ class Console:
             self.cli("validate", path)
 
         report("tiles", "Map tiles verified", "done", [
-            {"type": "prose", "markdown": "All 128 tiles passed checksum verification. No missing routes."}])
-        report("region", "Choose the first offline map", "awaiting-review", [
+            {"type": "prose", "markdown": "## Coverage\n- **128 tiles** passed checksum verification.\n- No missing routes.\n\n```\nverify --all\n```"}])
+        questions = []
+        if testing and self.home.name == "Homelab":
+            questions.append({"type": "ask", "id": "survey", "mode": "yesno", "prompt": "Run the survey?"})
+        report("region", "Choose the first offline map", "awaiting-review", questions + [
             {"type": "prose", "markdown": "Only one region fits in the first download. Both can be added later."},
             {"type": "ask", "id": "region", "mode": "choice", "prompt": "Which trail should we ship first?",
              "options": ["North loop", "South ridge"]}])
@@ -132,21 +135,34 @@ def simulator(device):
     return device
 
 
-def install(root, device, hosts):
+def stage_project(root, hosts):
     # Stage XcodeGen input outside the checkout. A normal build has no trial resource.
     stage = root / "ios"
     shutil.copytree(IOS / "HarnessDeck", stage / "HarnessDeck")
     shutil.copytree(IOS / "Packages", stage / "Packages",
                     ignore=shutil.ignore_patterns(".build", ".swiftpm", ".git"))
     shutil.copy(IOS / "project.yml", stage)
+    shutil.copytree(IOS / "DeckTrialUITests", stage / "DeckTrialUITests")
     (stage / "HarnessDeck/Trial.json").write_text(json.dumps({
         key: {"port": host.port, "id": host.id} for key, host in hosts.items()
     }))
+    return stage
+
+
+def build(root, device, hosts, testing):
+    stage = stage_project(root, hosts)
+    if testing:
+        (stage / "DeckTrialUITests/Control.txt").write_text(str(root))
     run("xcodegen", "generate", cwd=stage)
-    subprocess.run(["xcodebuild", "-quiet", "-project", "HarnessDeck.xcodeproj", "-scheme", "HarnessDeck",
-                    "-configuration", "Debug", "-destination", f"id={device}", "-derivedDataPath", root / "build",
-                    f"PRODUCT_BUNDLE_IDENTIFIER={BUNDLE}", "INFOPLIST_KEY_CFBundleDisplayName=Deck Trial",
-                    "CODE_SIGNING_ALLOWED=NO", "build"], cwd=stage, check=True)
+    arguments = ["xcodebuild", "-project", "HarnessDeck.xcodeproj", "-configuration", "Debug",
+                 "-destination", f"id={device}", "-derivedDataPath", root / "build",
+                 f"DECK_APP_ID={BUNDLE}", "CODE_SIGNING_ALLOWED=NO"]
+    if testing:
+        from trial_checks import exercise
+        exercise(arguments + ["INFOPLIST_KEY_CFBundleDisplayName=Deck Trial"], root, device, hosts, BUNDLE)
+        return
+    subprocess.run(arguments + ["-quiet", "-scheme", "HarnessDeck",
+                                "INFOPLIST_KEY_CFBundleDisplayName=Deck Trial", "build"], cwd=stage, check=True)
     run("xcrun", "simctl", "install", device, root / "build/Build/Products/Debug-iphonesimulator/HarnessDeck.app")
 
 
@@ -154,6 +170,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", help="Existing disposable iPhone simulator UDID")
     parser.add_argument("--headless", action="store_true", help="Do not open Simulator.app")
+    parser.add_argument("--test", action="store_true", help="Run automated Simulator UI checks and quit")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="hdeck-trial-") as tmp:
         root = Path(tmp).resolve()
@@ -165,10 +182,12 @@ def main():
             for name in ("Laptop", "Homelab"):
                 host = Console(binary, root / name)
                 hosts[name.lower()] = host
-                host.seed()
+                host.seed(args.test)
                 host.start()
             print("Building Deck Trial on", device, flush=True)
-            install(root, device, hosts)
+            build(root, device, hosts, args.test)
+            if args.test:
+                return
             if not args.headless:
                 run("open", "-a", "Simulator", "--args", "-CurrentDeviceUDID", device)
             while True:
@@ -204,5 +223,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (EOFError, KeyboardInterrupt):
+    except EOFError:
         pass
+    except KeyboardInterrupt:
+        raise SystemExit(130)

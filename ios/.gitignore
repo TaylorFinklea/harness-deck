@@ -7,3 +7,4 @@ DerivedData/
 .swiftpm/
 *.xcresult
 xcuserdata/
+/__pycache__/

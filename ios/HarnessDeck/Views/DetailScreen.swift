@@ -2,17 +2,18 @@ import HarnessDeckKit
 import SwiftUI
 
 /// Report or alert detail. Content is fetched live from the item's host and
-/// rendered strictly as plain text. Every write goes through a confirmation
+/// rendered as inert native text. Every write goes through a confirmation
 /// that names the host and spells out exactly what will be sent.
 struct DetailScreen: View {
     @Environment(AppModel.self) private var app
     let item: FeedItem
+    var blockID: String? = nil
     @State private var model: DetailModel?
 
     var body: some View {
         Group {
             if let model {
-                DetailContent(model: model)
+                DetailContent(model: model, blockID: blockID)
             } else {
                 ProgressView()
             }
@@ -31,6 +32,7 @@ struct DetailScreen: View {
 
 private struct DetailContent: View {
     @Bindable var model: DetailModel
+    let blockID: String?
     @Environment(AppModel.self) private var app
     @State private var pendingWrite: WriteRequest?
     @State private var problem: String?
@@ -51,12 +53,17 @@ private struct DetailContent: View {
                 }
             case .failed(let error):
                 Section {
-                    ContentUnavailableView {
-                        Label("Couldn't Load", systemImage: "wifi.exclamationmark")
-                    } description: {
-                        Text(error.localizedDescription)
-                    } actions: {
-                        Button("Try Again", action: reload)
+                    if case .http(status: 404, message: _) = error {
+                        ContentUnavailableView("Item Unavailable", systemImage: "doc.questionmark",
+                            description: Text("This item is no longer available on \(hostName)."))
+                    } else {
+                        ContentUnavailableView {
+                            Label("Couldn't Load", systemImage: "wifi.exclamationmark")
+                        } description: {
+                            Text(error.localizedDescription)
+                        } actions: {
+                            Button("Try Again", action: reload)
+                        }
                     }
                 }
             case .loaded(let detail):
@@ -67,17 +74,24 @@ private struct DetailContent: View {
                             .font(.footnote)
                     }
                 }
+                let requested = blockID.map { Data($0.utf8) }
+                if let requested, let question = detail.questions.first(where: { $0.blockKey == requested }) {
+                    ReportQuestions(questions: [question], model: model, onReview: review)
+                } else if blockID != nil, model.banner == nil {
+                    Section { Text("This question is no longer open. Showing the current report.") }
+                }
                 if !detail.text.isEmpty {
                     Section(model.item.id.kind == .alert ? "What happened" : "Report") {
-                        Text(verbatim: detail.text)
-                            .lineSpacing(4)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if model.item.id.kind == .report {
+                            ReportBody(text: detail.text)
+                        } else {
+                            Text(verbatim: detail.text).lineSpacing(4).textSelection(.enabled)
+                        }
                     }
                 }
                 switch model.item.content {
                 case .report:
-                    ReportQuestions(detail: detail, model: model, hostName: hostName, onReview: review)
+                    ReportQuestions(questions: detail.questions.filter { $0.blockKey != requested }, model: model, onReview: review)
                 case .alert:
                     AlertActions(detail: detail, model: model, onReview: review)
                 }
@@ -169,6 +183,37 @@ private struct DetailContent: View {
         let id = model.item.hostRecordID
         if app.states[id]?.error != nil { await app.refresh(id) }
         await model.load()
+    }
+}
+
+private struct ReportBody: View {
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(ReportText.parts(text).enumerated()), id: \.offset) { _, part in
+                switch part.style {
+                case .heading:
+                    Text(part.formatted).font(.headline).accessibilityAddTraits(.isHeader)
+                case .bullet:
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("•").foregroundStyle(.secondary).accessibilityHidden(true)
+                        Text(part.formatted)
+                    }
+                case .code:
+                    Text(verbatim: part.text)
+                        .font(.system(.callout, design: .monospaced))
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                case .body:
+                    Text(part.formatted)
+                }
+            }
+        }
+        .lineSpacing(4)
+        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -299,20 +344,15 @@ private struct AlertActions: View {
 // MARK: - Report questions
 
 private struct ReportQuestions: View {
-    let detail: DetailResponse
+    let questions: [Question]
     let model: DetailModel
-    let hostName: String
     let onReview: ((() throws(WriteRequest.Problem) -> WriteRequest?)) -> Void
 
     var body: some View {
-        if detail.questions.isEmpty {
-            EmptyView()
-        } else {
-            ForEach(detail.questions) { question in
-                QuestionSection(question: question, enabled: model.canWrite) { value, values, note in
-                    onReview { () throws(WriteRequest.Problem) in
-                        try model.makeAnswer(question: question, value: value, values: values, note: note)
-                    }
+        ForEach(questions, id: \.blockKey) { question in
+            QuestionSection(question: question, enabled: model.canWrite) { value, values, note in
+                onReview { () throws(WriteRequest.Problem) in
+                    try model.makeAnswer(question: question, value: value, values: values, note: note)
                 }
             }
         }

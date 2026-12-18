@@ -3,6 +3,7 @@ import SwiftUI
 
 @main
 struct HarnessDeckApp: App {
+    @UIApplicationDelegateAdaptor(NotificationReceiver.self) private var notifications
     @State private var app: AppModel
     @Environment(\.scenePhase) private var scenePhase
 
@@ -34,6 +35,7 @@ struct HarnessDeckApp: App {
         WindowGroup {
             RootView()
                 .environment(app)
+                .modifier(NotificationSheet(app: app, notifications: notifications))
                 // Hide report and alert content from the app switcher snapshot.
                 .overlay {
                     if scenePhase != .active {

@@ -188,7 +188,11 @@ struct AddHostView: View {
                 } header: {
                     Text("Tailscale Address")
                 } footer: {
-                    Text("On the computer, turn on sharing in Hosts → Connection. Paste the full HTTPS address here, including the port if shown. Use the same Tailscale account on your iPhone.")
+                    Text("Open Hosts → Connection on the computer and turn on sharing. Copy its HTTPS address here. Built-in Tailscale uses port 443. For system Tailscale, include :7420.")
+                }
+                Section("Before connecting") {
+                    Label("Use the same Tailscale account on both devices.", systemImage: "person.crop.circle")
+                    Label("Keep the computer awake and connected during setup.", systemImage: "desktopcomputer")
                 }
                 if let error {
                     Section {

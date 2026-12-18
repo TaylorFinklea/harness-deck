@@ -16,7 +16,10 @@ ios/
   project.yml                      XcodeGen spec (the .xcodeproj is generated and git-ignored)
   HarnessDeck/                     the app target: SwiftUI views only
     App/HarnessDeckApp.swift
+    App/NotificationReceiver.swift   handles a tap on an existing notification
     Views/                         Inbox, Reports, Hosts, detail screens
+  DeckTrialUITests/                Simulator screen and banner checks
+  trial.py, trial_checks.py        disposable hosts and test coordination
   Packages/HarnessDeckKit/         everything that isn't a view, with its tests
     Sources/HarnessDeckKit/
       Models.swift                 API v1 wire models (lenient decoding)
@@ -27,6 +30,8 @@ ios/
       Storage.swift                private host list and summary cache
       AppModel.swift               hosts, parallel sync, merged feeds, filter
       DetailModel.swift            detail load/submit with conflict and uncertainty handling
+      NotificationTarget.swift     resolves a destination against existing host pins
+      ReportText.swift             native headings, lists, emphasis and code
       DemoData.swift               DEBUG-only synthetic data (previews, `-demo`)
     Tests/HarnessDeckKitTests/     XCTest; URLProtocol stubs, no network
 ```
@@ -54,13 +59,48 @@ running. No Tailscale login or signing team is required.
 4. Type `relaunch` to check saved answers. Use `quit` to stop both servers
    and discard their temporary homes. Run again for a fresh trial.
 
-Both names accept `start`, `stop` and `alert`. For automated checks use
-`--headless --device <disposable-simulator-UDID>`. The trial uses its own
+Both names accept `start`, `stop` and `alert`. The trial uses its own
 bundle ID and cache. Only the Debug simulator build can map the two fixture
 names (`laptop.demo.ts.net` and `homelab.demo.ts.net`) to the local consoles.
 This exercises real storage and writes but skips tailnet DNS, TLS and peer
 authorization. Use only disposable content. The offline `-demo` preview
 described below still uses static examples.
+
+### Run the automated trial
+
+```sh
+python3 ios/trial.py --test --headless
+```
+
+Use an English-language iPhone Simulator with banners enabled. By default
+the command reuses or creates **Harness Deck Trial**. Add
+`--device <disposable-simulator-UDID>` to select another test simulator.
+The test installs a Debug-only Deck Trial bundle and grants it permission
+to show test alerts. It drives the screens with XCUITest. Keep that
+simulator free until the command exits.
+
+The test filters the running app to Laptop and opens a Homelab question
+from an injected banner. It then terminates the app and opens a Laptop
+alert from a second banner. The host files must stay byte-identical.
+It checks a stale confirmation, cancellation, answers on both hosts,
+cached reports during an outage, recovery, large text and Add Host.
+The Go servers stop on exit. The dedicated Simulator and its test app
+remain available for the next run.
+
+### Notification destinations
+
+A tap reads the `hdeck` dictionary in the notification. For example,
+
+```json
+{"hdeck":{"host_id":"<existing host ID>","kind":"report","project":"atlas","id":"region","block_id":"region"}}
+```
+
+For alerts use `"kind":"alert"` and omit `block_id`. The app looks up one
+saved host by its pinned ID and requests the current item from that host.
+A tap cannot add a host, set an address or submit an answer. An open
+question appears first. If it closed, the app shows the current report.
+Missing or offline items do not fall back to another computer. Only the
+Simulator trial requests permission. No device token or sender is involved.
 
 ## Build and test
 
@@ -140,9 +180,9 @@ production signing.
   host. Report bodies, alert notes and questions are always fetched live
   and never written to disk. While the app is in the background, a cover
   hides its content from the app switcher.
-- **Plain text only.** Report and alert bodies, titles, notes and prompts are
-  shown as literal text (`Text(verbatim:)`). Markdown and HTML are not
-  interpreted, nothing is loaded from links, and there is no web view.
+- **Native reading.** Reports support headings, bullets, bold, inline code
+  and fenced code. Unsupported content stays text. Alerts, notes and
+  questions remain literal. No web view, link loading or HTML execution.
 - **Writes are explicit and never replayed.** Every write goes through a
   confirmation that names the host and summarizes what will be sent. Every
   write has a new `request_id`. Answers are checked against the offered
@@ -195,7 +235,6 @@ on its own.
 
 - A live connection to a real tailnet and a physical phone still need verification.
 - Before distribution, review signing, the existing brand icon and privacy disclosures.
-- The app has no background refresh or notifications. It syncs at launch,
-  when it comes back to the foreground, and on pull-to-refresh.
-- UI tests aren't automated. Layout was checked by hand on an iOS 27.2
-  simulator with the `-demo` data.
+- Notification delivery and background refresh are deferred. The app syncs
+  at launch, when it comes back to the foreground and on pull-to-refresh.
+  Simulator banners exercise navigation only.
