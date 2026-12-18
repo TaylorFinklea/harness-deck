@@ -33,7 +33,7 @@ As of 2026-12-18
 - Run a signed desktop package at login and keep the homelab running independently
 > The upgrade preserved reports and answers. A homelab decision survived a service restart.
 ### [now] Reach each host from the iPhone
-- Read both hosts on desktop and reach the homelab from the phone with the laptop offline
+- Both hosts are online. Desktop pairing is waiting on the homelab device identity.
 ### [now] Native notifications
 - Open new decisions, approvals and critical alerts on their own host from a generic banner
 > Each host has its own development key. Simulated taps opened the right item without changing it.
@@ -43,7 +43,7 @@ As of 2026-12-18
 ### [later] Tickets view in place of the Beads backlog
 
 ## Needs you
-- Sign in to both built-in Tailscale devices and the iPhone using the same personal account
+- Choose how to connect the tagged homelab device to the owner-only inbox
 - Allow notifications on the iPhone and choose which connected hosts can send them
 
 ## Recently delivered
@@ -55,6 +55,6 @@ As of 2026-12-18
 
 ## Not verified
 - Real session hooks and configured fixers
-- Live Tailscale sign-in, cross-device access and a sleeping laptop on a real tailnet
+- Desktop pairing and independent iPhone access with the laptop asleep
 - Apple notification delivery and opening a live item on a physical iPhone
 - Archify and status boards on a physical phone, plus Archify generation through Copilot CLI
