@@ -1542,3 +1542,11 @@ helper and nested module so one install can offer an independent device
 identity at any time. Keep system Tailscale as an alternative. Sharing is
 opt-in and limited to the owner API. Preserve existing full-dashboard setups
 as a separate mode. Revisit if supporting additional owners or tagged hosts.
+
+## 2026-12-18 — Require signed releases
+
+Apple enrollment is complete. This replaces the July conditional signing
+decision. Require signing and notarization for both macOS executables and
+check all six release credentials before publishing. Pin GoReleaser to
+v2.20.6 while we rely on its deprecated `brews` support. Revisit when a
+replacement preserves one service, both executables and the CLI alias.

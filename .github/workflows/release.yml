@@ -34,11 +34,29 @@ jobs:
         working-directory: helper
         run: go run golang.org/x/vuln/cmd/govulncheck@latest -tags=ts_omit_logtail ./...
 
+      - name: Require signing, notarization and tap credentials
+        shell: bash
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
+          MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+        run: |
+          for name in HOMEBREW_TAP_TOKEN MACOS_SIGN_P12 MACOS_SIGN_PASSWORD \
+                      MACOS_NOTARY_ISSUER_ID MACOS_NOTARY_KEY_ID MACOS_NOTARY_KEY; do
+            if [[ -z "${!name//[[:space:]]/}" ]]; then
+              echo "::error::Missing release secret $name"
+              exit 1
+            fi
+          done
+
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser
-          version: "~> v2"
+          version: "v2.20.6"
           args: release --clean
         env:
           # Built-in token: creates the GitHub Release on this repo.
@@ -46,9 +64,7 @@ jobs:
           # PAT: lets the brews step commit the formula to the separate
           # TaylorFinklea/homebrew-tap repo (GITHUB_TOKEN can't reach it).
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          # Developer ID signing + notarization (see notarize in
-          # .goreleaser.yaml). Unset secrets render empty, which leaves the
-          # notarize step disabled — releases work before Apple enrollment.
+          # Required for both macOS executables in .goreleaser.yaml.
           MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
           MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
           MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}

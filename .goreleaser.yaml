@@ -61,18 +61,16 @@ archives:
       - harness-deck-tsnet
 
 # Developer ID signing + notarization for the darwin binaries, via quill
-# (built into GoReleaser — no Xcode, runs on the Linux CI runner). Inert until
-# the secrets exist: `enabled` gates on MACOS_SIGN_P12, so releases keep
-# working before Apple Developer enrollment completes. Once enrolled, add
+# (built into GoReleaser on the Linux CI runner). Releases require
 # MACOS_SIGN_P12 / MACOS_SIGN_PASSWORD / MACOS_NOTARY_ISSUER_ID /
-# MACOS_NOTARY_KEY_ID / MACOS_NOTARY_KEY as repo secrets and export them in
+# MACOS_NOTARY_KEY_ID / MACOS_NOTARY_KEY as repo secrets exported in
 # release.yml. Signing matters beyond Gatekeeper: the macOS Application
 # Firewall auto-allows Developer-ID-signed binaries, and silently drops
 # inbound connections to ad-hoc-signed ones on non-loopback interfaces —
 # the phone/Tailscale path depends on this.
 notarize:
   macos:
-    - enabled: '{{ isEnvSet "MACOS_SIGN_P12" }}'
+    - enabled: 'true'
       ids:
         - harness-deck
         - harness-deck-tsnet

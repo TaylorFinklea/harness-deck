@@ -317,10 +317,11 @@ UI changes.
 
 ## Release
 
-Tag `vX.Y.Z` and push the tag; `.github/workflows/release.yml` runs GoReleaser,
-which packages the core and helper together, **signs + notarizes the macOS ones** (Developer ID,
-via quill — gated on the `MACOS_SIGN_P12` secret), publishes the GitHub Release,
-and commits the formula to `TaylorFinklea/homebrew-tap`.
+Pushing a `vX.Y.Z` tag triggers `.github/workflows/release.yml`. The workflow
+requires the tap token and all five signing and notarization secrets before
+GoReleaser runs. It packages the core and helper together, signs and notarizes
+both macOS executables with Developer ID via quill, publishes the GitHub
+Release and commits the formula to `TaylorFinklea/homebrew-tap`.
 
 Signing is load-bearing, not cosmetic: the macOS Application Firewall auto-allows
 Developer-ID-signed binaries and silently drops inbound connections to ad-hoc

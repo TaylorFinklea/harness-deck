@@ -99,6 +99,8 @@ existing pins. Stop the foreground process before restarting the service.
 
 The rehearsal checks the formula inputs. To inspect generated output, use a
 disposable checkout with an empty `dist/` and no signing credentials.
+The snapshot skips signing and notarization explicitly. Both are required
+when publishing a release.
 
 ```sh
 goreleaser check

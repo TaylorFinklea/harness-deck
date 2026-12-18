@@ -209,7 +209,7 @@
           <code>brew install taylorfinklea/tap/harness-deck</code>
           <button class="copy" type="button" data-copy="brew install taylorfinklea/tap/harness-deck">copy</button>
         </div>
-        <p class="alt">or <code>go install github.com/TaylorFinklea/harness-deck/cmd/harness-deck@latest</code></p>
+        <p class="alt">Core only via <code>go install github.com/TaylorFinklea/harness-deck/cmd/harness-deck@latest</code></p>
         <div class="ctas">
           <a class="btn primary" href="#install">Get started</a>
           <a class="btn" href="https://github.com/TaylorFinklea/harness-deck">View source</a>
@@ -304,9 +304,9 @@
         <div class="card"><div class="n">02 · Interactive</div><h3>Two-way by design</h3>
           <p>Answer an <code>ask</code>, <code>decision</code> or <code>approval</code>; your reply goes back as <code>responses.json</code> plus a notification.</p></div>
         <div class="card"><div class="n">03 · Private</div><h3>Local and single-user</h3>
-          <p>A Go server on your machine. No cloud, no accounts, no telemetry. Nothing leaves it unless you add a Slack or webhook destination.</p></div>
-        <div class="card"><div class="n">04 · Lean</div><h3>Zero dependencies</h3>
-          <p>A stdlib-only Go binary. No npm, no build step. The Markdown renderer, Web Push and watcher are in-house.</p></div>
+          <p>Reports stay on their host by default. Turn on sharing to reach your inbox over Tailscale, or opt in to notifications.</p></div>
+        <div class="card"><div class="n">04 · Lean</div><h3>A small core</h3>
+          <p>The dashboard uses only the Go standard library. A separate helper runs when you choose built-in Tailscale.</p></div>
         <div class="card"><div class="n">05 · Live</div><h3>Live and on your phone</h3>
           <p>A two-second watcher, server-sent events, and Web Push to an installable PWA the moment an agent needs you.</p></div>
         <div class="card"><div class="n">06 · Durable</div><h3>Versioned contract</h3>
@@ -328,7 +328,7 @@
       <ul class="checks">
         <li><b>Reports can't run code</b>Report pages carry a nonce-based Content-Security-Policy. Raw HTML blocks render layout and SVG; their scripts and handlers never execute.</li>
         <li><b>Other sites can't act as you</b>State-changing requests from another origin are refused, and a Host check defeats DNS rebinding.</li>
-        <li><b>Only your tailnet can connect</b>Beyond loopback, clients must come from trusted networks: Tailscale by default, never the café Wi-Fi.</li>
+        <li><b>You choose what to share</b>Built-in Tailscale gives your own untagged devices access to the inbox API. The full dashboard stays local in this mode.</li>
         <li><b>Answers are exactly what was offered</b>An approval is <code>approved</code> or <code>changes-requested</code>, nothing else, so agents can act on it without guesswork.</li>
       </ul>
     </div>
@@ -349,8 +349,8 @@
             <p class="alt" style="margin-bottom:0">macOS binaries are signed and notarized. Linux works the same way through Homebrew.</p>
           </div>
           <ol class="steps">
-            <li><b>Install</b> with Homebrew or <code>go install</code>: one binary, no setup.</li>
-            <li><b>Start it</b> with <code>brew services start harness-deck</code>, then check with <code>hdeck doctor</code>; every failure prints its fix.</li>
+            <li><b>Install</b> with Homebrew for the dashboard, optional Tailscale helper and one service.</li>
+            <li><b>Start it</b> with <code>brew services start harness-deck</code>, then check with <code>hdeck doctor</code>.</li>
             <li><b>Point it at your code</b> with <code>"scan_roots": ["~/git"]</code>. Agents publish <code>report.json</code> and the dashboard lights up live.</li>
             <li><b>Or let your agent do it</b>: point it at the repo and say <code>set up harness-deck</code>. The runbook is written for agents.</li>
           </ol>
