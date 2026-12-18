@@ -79,7 +79,11 @@ jobs:
         run: python tests/browser.py
       - name: Multi-host dashboard
         run: |
-          export HDECK_BROWSER_PATH="$(python -c 'from playwright.sync_api import sync_playwright; print(sync_playwright().start().chromium.executable_path)')"
+          # The direct DevTools pipe needs the runner's system Chrome with
+          # its Linux sandbox. Fail here if the browser is missing.
+          HDECK_BROWSER_PATH="$(command -v google-chrome)"
+          test -x "$HDECK_BROWSER_PATH"
+          export HDECK_BROWSER_PATH
           python tests/browser_hosts.py
 
   companion:
