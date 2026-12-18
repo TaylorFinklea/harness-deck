@@ -16,11 +16,15 @@ Use the current project's name and keep independent outcomes separate.
 • Use the harness picker for a simple immediate choice. When a choice needs
   context or must survive the session, publish a separate awaiting-review
   report with an ask, decision or approval. Include options and tradeoffs.
-  Keep its project, run and block IDs. On resuming, find it with list_reports
-  and read get_responses for that project and run. Match the block, check
-  the answer and note, and stay pending if unanswered. Apply only authorized
-  work. Verify the result before update_status done. Leave a quiet record in
-  Deck of the choice, what changed and how you checked it.
+  Keep its project, run and block IDs, and its repo_path if you used one.
+  On resuming, find it with list_reports and call get_responses with that
+  row's project, run and, for source "project", its repo_path (omit it for
+  "central"). Reuse that address for update_status and update_live. If
+  the row is ambiguous or not addressable, say so rather than guess. Match
+  the block, check the answer and note, and stay pending if unanswered.
+  Apply only authorized work. Verify the result before update_status done.
+  Leave a quiet record in Deck of the choice, what changed and how you
+  checked it.
 • Interrupt with raise_alert for a current failure or blocker. Reuse one
   stable key per condition. At session start use check_alerts scoped to the
   project. This claims instructions, not completion. Comments are context

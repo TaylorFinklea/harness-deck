@@ -103,6 +103,26 @@ func (s *Store) Scan(projectRoots []string) {
 // ScanProjects indexes saved visuals only for their enabled project, including
 // projects whose names needed disambiguation. Scanning never imports files.
 func (s *Store) ScanProjects(enabled []projects.Project) {
+	s.scanProjects(enabled, nil)
+}
+
+// ReportCopy includes the scan root and whether this copy won the dashboard's
+// collision check. Only local callers need this provenance, never HTTP clients.
+type ReportCopy struct {
+	Entry   Entry
+	Root    string
+	Visible bool
+}
+
+// ScanCopies gives a local publisher the same discovery and collision rules
+// as the dashboard, including reports hidden by another copy, in a single walk.
+func ScanCopies(cfg config.Config, enabled []projects.Project) []ReportCopy {
+	var copies []ReportCopy
+	New(cfg).scanProjects(enabled, &copies)
+	return copies
+}
+
+func (s *Store) scanProjects(enabled []projects.Project, copies *[]ReportCopy) {
 	// Serialize scans so a slower/partial walk can never commit over a
 	// complete one (the walk runs unlocked; only the commit takes s.mu).
 	s.scanMu.Lock()
@@ -117,7 +137,7 @@ func (s *Store) ScanProjects(enabled []projects.Project) {
 	// register applies the collision check, indexes the entry, surfaces its
 	// soft warning, and carries it into the next scan's cache. Shared by the
 	// cache-hit and freshly-parsed paths.
-	register := func(e Entry, warn string) {
+	register := func(e Entry, warn, root string) {
 		if warn != "" {
 			// Soft problem (e.g. corrupt responses.json): the report stays
 			// indexed, but the issue is visible instead of silently flipping
@@ -125,7 +145,11 @@ func (s *Store) ScanProjects(enabled []projects.Project) {
 			errs = append(errs, warn)
 		}
 		key := e.Project + "\x00" + e.Run
-		if first, ok := seen[key]; ok {
+		first, duplicate := seen[key]
+		if copies != nil && first != e.Path {
+			*copies = append(*copies, ReportCopy{Entry: e, Root: root, Visible: !duplicate})
+		}
+		if duplicate {
 			if first != e.Path {
 				// Two reports claim the same (project,run) from different
 				// files. The first wins; surface the collision instead of
@@ -172,7 +196,7 @@ func (s *Store) ScanProjects(enabled []projects.Project) {
 			modTime := dirEntryModTime(d)
 			respMod := respModTime(filepath.Dir(path))
 			if c, ok := old[path]; ok && c.entry.ModTime.Equal(modTime) && c.entry.RespModTime.Equal(respMod) {
-				register(c.entry, c.warn)
+				register(c.entry, c.warn, root)
 				return nil
 			}
 			e, warn, perr := loadEntry(path, source)
@@ -180,7 +204,7 @@ func (s *Store) ScanProjects(enabled []projects.Project) {
 				errs = append(errs, path+": "+perr.Error())
 				return nil
 			}
-			register(e, warn)
+			register(e, warn, root)
 			return nil
 		})
 	}
@@ -229,7 +253,7 @@ func (s *Store) ScanProjects(enabled []projects.Project) {
 			e.ArchifyRoot = p.Path
 			e.Project = p.Name
 			e.ModTime = fi.ModTime()
-			register(e, "")
+			register(e, "", dir)
 		}
 		tree.Close()
 	}

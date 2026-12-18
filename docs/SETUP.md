@@ -16,9 +16,8 @@ command -v hdeck || command -v harness-deck
 - Both macOS and Linux use Homebrew plus `brew services` for persistence
   (hand-rolled LaunchAgent/systemd units only for non-Homebrew installs —
   Appendix A).
-- **Already installed?** If `hdeck version` reports a version, this is an
-  upgrade, not an install: run `brew upgrade harness-deck` instead of `brew
-  install`, and still do steps 4–5 (a host set up before v0.2.14 has a
+- **Already installed?** If `hdeck version` reports a version, follow the
+  [backup and upgrade guide](UPGRADE.md) and still do steps 4–5 (a host set up before v0.2.14 has a
   hand-rolled service unit that must be removed — see step 4).
 - **No Homebrew?** Do not install Homebrew without the user's approval. Ask
   first, and offer `go install` (below) as the alternative. Binaries built by
@@ -307,15 +306,63 @@ this repo to learn it:
   short instructions on when to publish.
 - A running dashboard also serves it at `GET /contract.md`.
 
-Claude Code:
+### Connect Codex and Claude Code (opt-in)
+
+Each command adds one stdio server entry named `harness-deck` to that
+harness's own settings. Neither enables hooks, changes tool permissions or
+edits harness-deck's config. Use the absolute binary path because apps
+launched outside your shell may lack Homebrew on their `PATH`. Check existing
+entries first and keep any setup you already have.
 
 ```sh
-claude mcp add harness-deck -- hdeck mcp
+HDECK="$(command -v hdeck)"        # e.g. /opt/homebrew/bin/hdeck
+claude mcp list
+codex mcp list
+
+# Claude Code, this project only (private to you; kept in ~/.claude.json):
+claude mcp add --scope local harness-deck -- "$HDECK" mcp
+# …or every project: --scope user instead of --scope local.
+
+# Codex, every session for this user (Codex's user config.toml):
+codex mcp add harness-deck -- "$HDECK" mcp
 ```
 
-Other MCP-capable harnesses, including Codex, should register a stdio MCP
-server named `harness-deck` with command `hdeck` and args `["mcp"]`, or command
-`harness-deck` and args `["mcp"]` when installed without Homebrew.
+To disconnect, remove the entry at the scope you chose.
+
+```sh
+claude mcp remove --scope local harness-deck
+codex mcp remove harness-deck
+```
+
+Start a new session after adding. Your harness may request approval for tool
+calls. A noninteractive run (`codex exec`, `claude -p`)
+can't answer that prompt, so give it per-run tool approval or it does no
+Deck work. To check the connection, ask the agent to call `list_reports`.
+Look for a `central` report or a `project` report with a `repo_path`.
+A later session passes that `repo_path`
+back to `get_responses`, `update_status` and `update_live` to reach the
+same copy (see [Resuming work in a fresh session](PUBLISHING.md#resuming-work-in-a-fresh-session)).
+`repo_path` is an absolute local path. This field is specific to the local
+stdio tools. The full dashboard can already show local paths in project
+discovery and diagnostics. The limited peer API omits this field.
+
+For daily use, add the following to a project's local agent instructions if
+you want that project to publish. Keep private data and credentials out of
+reports. A tool connection alone does not schedule a follow-up session.
+
+> At the start of work on this project, check its Deck reports and alerts.
+> Use the original report location, run and question ID. Leave unanswered
+> choices open. Publish verified results quietly, put choices in a separate
+> decision, and reuse one alert key per incident. After acting within scope,
+> verify the result and reply on the original thread.
+
+To rehearse in a disposable project, run `python3 tests/publishing.py` from
+this checkout. A scripted client opens fresh MCP sessions and checks the
+saved answer, follow-up report, incident reply and repaired backup.
+
+Other MCP-capable harnesses can register a stdio server named `harness-deck` with
+command `hdeck` (absolute path) and args `["mcp"]`, or command `harness-deck`
+when installed without Homebrew.
 
 ## 8. Optional: usage monitors (footer)
 

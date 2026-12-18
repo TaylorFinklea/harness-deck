@@ -26,9 +26,13 @@ or the files and CLI described below. Keep unrelated outcomes separate.
    claims them. A phone note adds context only. The desktop’s “Ask the agent”
    can start work immediately in an available agent pane or through a configured
    fixer. Otherwise the instruction waits in the mailbox for pickup.
-2. Find outstanding choices with `list_reports` and read `get_responses` using
-   the original project and run (and `repo_path` for an in-repo report). Match
-   the block ID, value and note. Leave unanswered choices pending.
+2. Find outstanding choices with `list_reports`. Use the row marked
+   `source: "central"` (omit `repo_path`) or `source: "project"` with the
+   `repo_path` to pass. Call `get_responses` with that row's project, run
+   and `repo_path`, and reuse the same address for `update_status` and
+   `update_live`. Match the block ID, value and note. Leave unanswered
+   choices pending. If the row is `ambiguous` or not `addressable`, tell the
+   user instead of guessing (see [Where a report lives](#where-a-report-lives)).
 3. Act within the authorized scope and verify the outcome. For a configuration
    change, read back the saved setting. For a backup, compare the restored
    bytes with the source.
@@ -306,14 +310,16 @@ harness already speaks **Model Context Protocol** (MCP), you can call
 harness-deck's tools instead of writing `report.json` yourself — they
 end up doing exactly the same atomic file writes.
 
-Wire it up once. With Claude Code:
+Use the absolute path to the binary when registering it.
 
 ```sh
-claude mcp add harness-deck -- harness-deck mcp
+claude mcp add --scope local harness-deck -- "$(command -v hdeck)" mcp   # Claude Code, this project
+codex mcp add harness-deck -- "$(command -v hdeck)" mcp                  # Codex, this user
 ```
 
-That registers `harness-deck` as a stdio MCP server (`harness-deck mcp`
-is a subcommand of the same binary). Available tools:
+That registers `harness-deck` as a stdio MCP server (`hdeck mcp` is a
+subcommand of the same binary). Remove it with `claude mcp remove --scope
+local harness-deck` or `codex mcp remove harness-deck`. See [setup and approvals](SETUP.md#7-optional-harness-publishing-integration).
 
 | tool | purpose |
 |---|---|
@@ -322,7 +328,31 @@ is a subcommand of the same binary). Available tools:
 | `update_status` | flip status (draft / awaiting-review / answered / done) |
 | `update_live` | push in-flight telemetry (step, elapsed, tokens, …) without rewriting the full manifest |
 | `get_responses` | read responses.json for a run |
-| `list_reports` | the inbox-style index |
+| `list_reports` | the inbox-style index, with where each copy is stored |
+
+### Where a report lives
+
+`publish_report` writes to the central reports dir by default, or to
+`<repo_path>/.harness/<id>/` when you pass `repo_path`. The other tools
+also default to central storage. A fresh session
+can find the right copy using these fields in `list_reports`.
+
+| field | meaning |
+|---|---|
+| `source` | `central`, `project` (in a repo's `.harness/`) or `archify` (read-only saved visual) |
+| `repo_path` | for `project` rows, pass it unchanged to `get_responses`, `update_status` and `update_live` |
+| `addressable` | `false` when the file sits somewhere those tools can't reach, e.g. a nested `.harness/a/b/` or a central folder that doesn't match its project and id |
+| `dashboard` | `false` when the dashboard shows a different copy with the same project and id, so the user can't answer this one there |
+| `ambiguous` | the same project and id are stored more than once. The `warnings` field lists every copy |
+
+Those three tools check that the report at the address has the project and
+id you named, and refuse otherwise, so a `repo_path` for one project can't
+change another's report. A miss creates no files and points to other
+indexed copies when available. Publishing also checks existing report and
+answer identities before overwriting a run. When another indexed copy
+exists, `get_responses` and `update_status`
+say which one the call used. `publish_report` warns when a repository
+is outside discovery or another copy hides the published report.
 
 Use this when it's a lower-friction path for your harness. Use the file
 path when you want zero coupling, when you want to publish to a remote

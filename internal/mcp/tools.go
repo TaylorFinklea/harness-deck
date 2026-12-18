@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,9 +15,6 @@ import (
 	"github.com/TaylorFinklea/harness-deck/internal/config"
 	"github.com/TaylorFinklea/harness-deck/internal/jsonfile"
 	"github.com/TaylorFinklea/harness-deck/internal/manifest"
-	"github.com/TaylorFinklea/harness-deck/internal/projects"
-	"github.com/TaylorFinklea/harness-deck/internal/respond"
-	"github.com/TaylorFinklea/harness-deck/internal/store"
 )
 
 // safeNameRe gates the project / run / status path components. We accept
@@ -48,7 +46,8 @@ func (s *Server) registerDefaults() {
 			"either to the central reports dir (~/.harness/reports/<project>/<id>/) " +
 			"or to <repo_path>/.harness/<id>/ when repo_path is set. Validates the " +
 			"manifest first; validation failures return a tool error with the " +
-			"problem list and no file is written.",
+			"problem list and no file is written. The result notes when the " +
+			"dashboard won't show the written copy or another copy shares its project and id.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -84,21 +83,27 @@ func (s *Server) registerDefaults() {
 		Name: "get_responses",
 		Description: "Read responses.json for a published report. Returns " +
 			"an empty responses object if the user hasn't answered any " +
-			"interactive blocks yet — not an error.",
+			"interactive blocks yet — not an error. Address the copy list_reports " +
+			"returned: pass its repo_path for source \"project\", omit it for \"central\". " +
+			"Errors if no report with that project and id is stored there.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"project":   map[string]any{"type": "string"},
 				"run":       map[string]any{"type": "string", "description": "the report id"},
-				"repo_path": map[string]any{"type": "string", "description": "optional — look in <repo_path>/.harness/<run>/ instead of the central dir"},
+				"repo_path": map[string]any{"type": "string", "description": "the repo_path list_reports gave for a source \"project\" report; omit for the central dir"},
 			},
 			"required": []string{"project", "run"},
 		},
 	}, s.toolGetResponses)
 
 	s.register(Tool{
-		Name:        "list_reports",
-		Description: "List every indexed report — title, status, open_asks, kind, created — optionally filtered to one project.",
+		Name: "list_reports",
+		Description: "List every indexed report — title, status, open_asks, kind, created — optionally filtered to one project. " +
+			"Each row says where it is stored: source \"central\" (address it without repo_path), \"project\" " +
+			"(pass its repo_path to get_responses, update_status and update_live) or \"archify\" (read-only). " +
+			"addressable=false means the tools can't reach that file; ambiguous=true and warnings mean the same " +
+			"project and run is stored more than once; dashboard=false means the user can't answer that copy in the dashboard.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -124,7 +129,7 @@ func (s *Server) registerDefaults() {
 				"tokens":     map[string]any{"type": "integer", "description": "cumulative token count"},
 				"cost_usd":   map[string]any{"type": "string", "description": "free-form dollar amount (e.g. \"0.42\" or \"$1.84\")"},
 				"progress":   map[string]any{"type": "number", "description": "0..1 progress fraction (optional)"},
-				"repo_path":  map[string]any{"type": "string"},
+				"repo_path":  map[string]any{"type": "string", "description": "the listed repo_path for a source \"project\" report; omit for central"},
 			},
 			"required": []string{"project", "run"},
 		},
@@ -133,14 +138,15 @@ func (s *Server) registerDefaults() {
 	s.register(Tool{
 		Name: "update_status",
 		Description: "Set the status of a published report (draft / awaiting-review / answered / done). " +
-			"Reads the manifest, mutates the status field, writes atomically — every other field is preserved.",
+			"Reads the manifest, mutates the status field, writes atomically — every other field is preserved. " +
+			"Refuses when the stored report's project or id differ from the ones given.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"project":   map[string]any{"type": "string"},
 				"run":       map[string]any{"type": "string"},
 				"status":    map[string]any{"type": "string", "enum": []string{"draft", "awaiting-review", "answered", "done"}},
-				"repo_path": map[string]any{"type": "string", "description": "optional, see publish_report"},
+				"repo_path": map[string]any{"type": "string", "description": "the listed repo_path for a source \"project\" report; omit for central"},
 			},
 			"required": []string{"project", "run", "status"},
 		},
@@ -223,11 +229,26 @@ func (s *Server) toolPublishReport(_ context.Context, raw json.RawMessage) (Tool
 	if err != nil {
 		return toolErr("lock: " + err.Error()), nil
 	}
-	defer unlock()
-	if err := jsonfile.AtomicWrite(target, append(pretty.Bytes(), '\n'), 0o644); err != nil {
+	// A repository run directory is keyed only by run, not project. Check
+	// both files while locked before replacing an existing publication.
+	err = func() error {
+		defer unlock()
+		if err := checkStoredReport(target, rep.Project, rep.ID); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if _, err := loadAnswers(dir, rep.Project, rep.ID); err != nil {
+			return err
+		}
+		return jsonfile.AtomicWrite(target, append(pretty.Bytes(), '\n'), 0o644)
+	}()
+	if err != nil {
 		return toolErr("write: " + err.Error()), nil
 	}
-	return toolOK(fmt.Sprintf("wrote %s (%d block(s))", target, len(rep.Blocks))), nil
+	msg := fmt.Sprintf("wrote %s (%d block(s))", target, len(rep.Blocks))
+	if note := s.visibility(rep, target); note != "" {
+		msg += "\n" + note
+	}
+	return toolOK(msg), nil
 }
 
 // validateArgs is shared with toolValidateReport.
@@ -273,13 +294,13 @@ func (s *Server) toolGetResponses(_ context.Context, raw json.RawMessage) (ToolC
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return toolErr("bad arguments: " + err.Error()), nil
 	}
-	dir, err := s.runDir(args.Project, args.Run, args.RepoPath)
+	dir, err := s.openReport(args.Project, args.Run, args.RepoPath)
 	if err != nil {
 		return toolErr(err.Error()), nil
 	}
-	file, err := respond.Load(dir)
+	file, err := loadAnswers(dir, args.Project, args.Run)
 	if err != nil {
-		return toolErr("read: " + err.Error()), nil
+		return toolErr(err.Error()), nil
 	}
 	// Marshal back to JSON. A run with no answers serializes to a non-error
 	// payload with an empty Responses map — that's the documented "not an
@@ -288,7 +309,11 @@ func (s *Server) toolGetResponses(_ context.Context, raw json.RawMessage) (ToolC
 	if err != nil {
 		return toolErr("marshal: " + err.Error()), nil
 	}
-	return toolOK(string(out)), nil
+	res := toolOK(string(out))
+	if note := s.alsoNote(args.Project, args.Run, dir); note != "" {
+		res.Content = append(res.Content, ContentItem{Type: "text", Text: note})
+	}
+	return res, nil
 }
 
 type listArgs struct {
@@ -302,39 +327,29 @@ func (s *Server) toolListReports(_ context.Context, raw json.RawMessage) (ToolCa
 			return toolErr("bad arguments: " + err.Error()), nil
 		}
 	}
-	// Fresh store scan — the MCP process doesn't share state with a
-	// long-running `harness-deck serve`, so we re-discover on demand. Cheap
-	// in practice because the filesystem walks the same dirs the watcher
-	// already keeps warm. The roots mirror server.enabledRoots exactly
-	// (scan_roots discovery + explicit projects, minus user-hidden ones)
-	// so list_reports and the dashboard agree on what exists.
-	st := store.New(s.cfg)
-	enabled := projects.NewManager(s.cfg.ScanRoots, s.cfg.Projects, s.cfg.ProjectMarkers, projects.StatePath()).Enabled()
-	st.ScanProjects(enabled)
-	entries := st.Entries()
-
-	type row struct {
-		Project  string `json:"project"`
-		Run      string `json:"run"`
-		Title    string `json:"title"`
-		Kind     string `json:"kind,omitempty"`
-		Status   string `json:"status"`
-		Created  string `json:"created"`
-		OpenAsks int    `json:"open_asks"`
-		Archived bool   `json:"archived,omitempty"`
-	}
-	out := make([]row, 0, len(entries))
-	for _, e := range entries {
-		if args.Project != "" && e.Project != args.Project {
-			continue
+	// Fresh scan on every call: the MCP process doesn't share state with a
+	// long-running `harness-deck serve`. The roots mirror
+	// server.enabledRoots (scan_roots discovery + explicit projects, minus
+	// hidden ones) so list_reports and the dashboard agree on what exists;
+	// catalog adds where each copy lives.
+	rows, problems := s.catalog()
+	out := make([]reportRow, 0, len(rows))
+	for _, r := range rows {
+		if args.Project == "" || r.Project == args.Project {
+			out = append(out, r)
 		}
-		out = append(out, row{
-			Project: e.Project, Run: e.Run, Title: e.Title, Kind: e.Kind,
-			Status: e.Status, Created: e.Created, OpenAsks: e.OpenAsks,
-			Archived: e.Archived,
-		})
 	}
-	body, err := json.MarshalIndent(map[string]any{"reports": out}, "", "  ")
+	var warnings []string
+	for _, p := range problems {
+		if args.Project == "" || p.project == "" || p.project == args.Project {
+			warnings = append(warnings, p.text)
+		}
+	}
+	payload := map[string]any{"reports": out}
+	if len(warnings) > 0 {
+		payload["warnings"] = warnings
+	}
+	body, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
 		return toolErr("marshal: " + err.Error()), nil
 	}
@@ -356,10 +371,11 @@ func (s *Server) toolUpdateStatus(_ context.Context, raw json.RawMessage) (ToolC
 	if !manifest.ValidStatus(args.Status) {
 		return toolErr(fmt.Sprintf("invalid status %q (must be draft / awaiting-review / answered / done)", args.Status)), nil
 	}
-	dir, err := s.runDir(args.Project, args.Run, args.RepoPath)
+	dir, err := s.openReport(args.Project, args.Run, args.RepoPath)
 	if err != nil {
 		return toolErr(err.Error()), nil
 	}
+	target := filepath.Join(dir, "report.json")
 	// jsonfile.Patch round-trips through map[string]any, so it preserves any
 	// field we don't know about (newer manifest field added by a future
 	// renderer, future Live block, …) and keeps number literals exact across
@@ -369,14 +385,21 @@ func (s *Server) toolUpdateStatus(_ context.Context, raw json.RawMessage) (ToolC
 	// forward-compatible field preservation and number fidelity matter more
 	// than key order for a status/live patch — re-marshaling from *Report to
 	// keep a canonical order would instead silently drop unmodeled fields.
-	err = jsonfile.Patch(filepath.Join(dir, "report.json"), func(doc map[string]any) error {
+	err = jsonfile.Patch(target, func(doc map[string]any) error {
+		if err := identityGuard(target, args.Project, args.Run, doc); err != nil {
+			return err
+		}
 		doc["status"] = args.Status
 		return nil
 	})
 	if err != nil {
 		return toolErr(err.Error()), nil
 	}
-	return toolOK(fmt.Sprintf("status = %q at %s", args.Status, time.Now().UTC().Format(time.RFC3339))), nil
+	msg := fmt.Sprintf("status = %q at %s", args.Status, time.Now().UTC().Format(time.RFC3339))
+	if note := s.alsoNote(args.Project, args.Run, dir); note != "" {
+		msg += "\n" + note
+	}
+	return toolOK(msg), nil
 }
 
 type updateLiveArgs struct {
@@ -401,10 +424,13 @@ func (s *Server) toolUpdateLive(_ context.Context, raw json.RawMessage) (ToolCal
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return toolErr("bad arguments: " + err.Error()), nil
 	}
-	dir, err := s.runDir(args.Project, args.Run, args.RepoPath)
+	// No catalog scan here: this tool is meant to be called every few
+	// seconds. The identity check still pins the exact file.
+	dir, err := s.openReport(args.Project, args.Run, args.RepoPath)
 	if err != nil {
 		return toolErr(err.Error()), nil
 	}
+	target := filepath.Join(dir, "report.json")
 	updated := time.Now().UTC().Format(time.RFC3339)
 	// Same trade-off as toolUpdateStatus: the map[string]any round-trip in
 	// jsonfile.Patch preserves unmodeled fields and exact number literals but
@@ -412,7 +438,10 @@ func (s *Server) toolUpdateLive(_ context.Context, raw json.RawMessage) (ToolCal
 	// keep authored order out of the equation deliberately — preserving
 	// forward-compatible fields beats canonical key order for a telemetry
 	// patch fired every few seconds.
-	err = jsonfile.Patch(filepath.Join(dir, "report.json"), func(doc map[string]any) error {
+	err = jsonfile.Patch(target, func(doc map[string]any) error {
+		if err := identityGuard(target, args.Project, args.Run, doc); err != nil {
+			return err
+		}
 		live, _ := doc["live"].(map[string]any)
 		if live == nil {
 			live = map[string]any{}
