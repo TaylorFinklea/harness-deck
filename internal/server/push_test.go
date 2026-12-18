@@ -1,6 +1,10 @@
 package server
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,7 +13,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/TaylorFinklea/harness-deck/internal/alerts"
 	"github.com/TaylorFinklea/harness-deck/internal/config"
+	"github.com/TaylorFinklea/harness-deck/internal/notify"
+	"github.com/TaylorFinklea/harness-deck/internal/push"
 )
 
 // TestTruncateBodyCapsLongPrompts asserts an oversized body is trimmed to a
@@ -96,5 +103,75 @@ func TestPushSubject(t *testing.T) {
 	s = &Server{}
 	if got := s.pushSubject(); got != defaultPushSubject {
 		t.Errorf("pushSubject() = %q, want defaultPushSubject fallback", got)
+	}
+}
+
+func TestNotificationLinks(t *testing.T) {
+	links := make(chan string, 2)
+	recorder := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var n notify.Notification
+		if err := json.NewDecoder(r.Body).Decode(&n); err != nil {
+			t.Error(err)
+		}
+		links <- n.URL
+	}))
+	defer recorder.Close()
+	const origin = "https://deck.example"
+	central := t.TempDir()
+	path := askReportFull(t, central, "alpha", "run")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = []byte(strings.NewReplacer("alpha", "a/b +%", "run", "one?#/", "q1", "x +/#&").Replace(string(data)))
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := newTestServerFull(t, config.Config{
+		CentralDir: central, PublicURL: origin,
+		Notifications: []notify.Destination{{Type: "webhook", URL: recorder.URL}},
+	})
+	s.store.Scan(nil)
+	asks, entries := s.currentAskDigests()
+	s.notifyNewAsks(nil, asks, entries)
+	s.notifyAlert(alerts.Alert{Project: "alpha", ID: "issue-1"})
+	want := map[string]bool{
+		"/r/a%2Fb%20+%25/one%3F%23%2F?block=x+%2B%2F%23%26": true,
+		"/alerts?project=alpha&id=issue-1":                  true,
+	}
+	for len(want) > 0 {
+		select {
+		case link := <-links:
+			path := strings.TrimPrefix(link, origin)
+			if link == path || !want[path] {
+				t.Fatalf("unexpected notification link %q", link)
+			}
+			if code, _ := get(t, s.Handler(), path); code != http.StatusOK {
+				t.Fatalf("GET %q = %d", path, code)
+			}
+			delete(want, path)
+		case <-time.After(3 * time.Second):
+			t.Fatalf("missing notification links %v", want)
+		}
+	}
+}
+
+func TestFitPushKeepsWholeLinks(t *testing.T) {
+	p := push.Payload{Title: "Review", URL: "/r/p/r?block=question", Body: "Pick one", Tag: "p/r:question"}
+	if fitPush(p) != p {
+		t.Fatal("ordinary push changed")
+	}
+	p.Body = strings.Repeat("&", maxPushBody)
+	for _, size := range []int{100, 1100, 5000} {
+		p.Tag = strings.Repeat("?", size)
+		p.URL = "/r/p/r?block=" + url.QueryEscape(p.Tag)
+		got := fitPush(p)
+		b, err := json.Marshal(got)
+		if err != nil || len(b) > 3993 {
+			t.Fatalf("push size %d: %v", len(b), err)
+		}
+		if got.URL != p.URL && !(len(p.URL) > 3993 && got.URL == "/") {
+			t.Fatalf("lost or truncated link for size %d", size)
+		}
 	}
 }

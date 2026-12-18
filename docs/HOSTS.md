@@ -102,3 +102,16 @@ from that listener removes access at its old address. Existing notification
 destinations and configured public URLs are preserved. Review those settings
 separately if you want to stop notifications. The native companion refreshes
 directly and does not register for push.
+
+### Opening a notification
+
+The web dashboard uses the host that sent the notification. An alert opens
+its exact thread, including a resolved one. A decision link carries the
+question's block ID, so reordering the report keeps the same destination.
+If the question was removed, the link opens the report without selecting a
+replacement. Older links still open their original dashboard pages.
+
+The [iPhone trial](../ios/README.md#run-the-automated-trial) exercises taps
+with simulated banners. The phone uses its own saved host list. Neither
+opening a web link nor tapping a native banner answers a question or
+acknowledges an alert.

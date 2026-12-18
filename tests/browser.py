@@ -100,7 +100,7 @@ class BrowserTests(unittest.TestCase):
         for manifest in (self.root / 'reports').glob('*/*/report.json'):
             result = subprocess.run([self.binary, 'validate', str(manifest)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-        _, self.url = self.start_server(self.root)
+        self.server, self.url = self.start_server(self.root)
         self.context = self.browser.new_context(viewport={'width': 1440, 'height': 960}, color_scheme='dark',
                                                reduced_motion='reduce', service_workers='block')
         self.addCleanup(self.context.close)
@@ -114,6 +114,197 @@ class BrowserTests(unittest.TestCase):
         # than waiting on unrelated resource completion.
         self.page.goto(self.url, wait_until='domcontentloaded')
         expect(self.page.locator('#view-inbox .inbox-item')).to_have_count(4)
+
+    def notification_tap(self, path, mode='open', other='https://other.invalid/'):
+        # Run the shipped push and click handlers with synthetic Clients.
+        # No service worker registration, notification permission or delivery.
+        source = self.context.request.get(self.url + '/service-worker.js').text()
+        events = self.page.evaluate("""async ([path, mode, other]) => {
+            const handlers = {}, events = [];
+            let notification, pending;
+            const client = {
+                url: location.href,
+                async navigate(url) {
+                    events.push(['navigate', url]);
+                    if (mode === 'closed') throw Error('client closed');
+                    return {focus: async () => events.push(['focus'])};
+                }
+            };
+            const foreign = {url: other, navigate: () => events.push(['foreign'])};
+            const self = {
+                location,
+                addEventListener: (name, fn) => handlers[name] = fn,
+                registration: {showNotification: async (_, options) => { notification = options; }},
+                clients: {
+                    matchAll: async () => mode === 'cold' ? [] : [foreign, client],
+                    openWindow: async url => events.push(['open', url])
+                }
+            };
+            """ + source + """
+            const waitUntil = promise => { pending = promise; };
+            handlers.push({data: {json: () => ({url: path})}, waitUntil});
+            await pending;
+            notification.close = () => events.push(['close']);
+            handlers.notificationclick({notification, waitUntil});
+            await pending;
+            return events;
+        }""", [path, mode, other])
+        self.assertEqual(events[0], ['close'])
+        dest = events[1][1]
+        expected = [['open', dest]] if mode == 'cold' else [['navigate', dest]]
+        if mode != 'cold':
+            expected.append(['focus'] if mode == 'open' else ['open', dest])
+        self.assertEqual(events[1:], expected)
+        return dest
+
+    def test_notification_routes(self):
+        for path in ('/', '/alerts', '/agents', '/r/alpha/middle', '/r/alpha/middle#sec-2',
+                     '/r/a%2Fb%20+%25/one%3F%23%2F?block=x+%2B%2F%23%26'):
+            self.assertEqual(self.notification_tap(path, 'closed'), path)
+        for bad in ('//other.invalid/r/p/r', 'https://other.invalid/alerts', 'javascript:void(0)',
+                    '/r/p/%2e%2e', '/r/a/b/close', '/r/a/b?block=%zz', '/r/a/b?block=1&block=2',
+                    '/alerts?project=p&id=..', '/alerts?project=p', '/api/reports', '/\\other.invalid', 11):
+            self.assertEqual(self.notification_tap(bad), '/')
+
+    def test_notification_report(self):
+        directory = self.root / 'reports/alpha/middle'
+        manifest = directory / 'report.json'
+        report = json.loads(manifest.read_text())
+        block = 'choose +/#&'
+        decision = {'type': 'decision', 'id': block, 'prompt': 'Choose a path',
+                    'a': {'tag': 'A', 'title': 'Incremental'}, 'b': {'tag': 'B', 'title': 'Full'}}
+        report['blocks'].insert(1, decision)
+        manifest.write_text(json.dumps(report))
+        path = '/r/alpha/middle?block=choose+%2B%2F%23%26'
+        peer = self.root / 'peer'
+        seed(peer)
+        peer_manifest = peer / 'reports/alpha/middle/report.json'
+        peer_manifest.write_bytes(manifest.read_bytes())
+        _, other = self.start_server(peer)
+        destination = self.notification_tap(path, 'cold')
+        self.assertEqual(destination, path)
+        # Republish before navigation. The original section now holds a different ask.
+        report['blocks'].append(report['blocks'].pop(1))
+        manifest.write_text(json.dumps(report))
+        writes = []
+        self.page.on('request', lambda req: writes.append(req.url) if req.method != 'GET' else None)
+        self.page.goto(self.url + destination)
+        target = self.page.locator('#sec-5')
+        expect(target).to_be_focused()
+        expect(self.page.locator('.ask-focused')).to_have_id('sec-5')
+        expect(target).to_be_in_viewport()
+        answers = directory / 'responses.json'
+        self.assertFalse(answers.exists())
+        saved = json.dumps({'responses': {block: {'value': 'B'}}})
+        answers.write_text(saved)
+        destination = self.notification_tap(path, other=other)
+        self.assertEqual(destination, path)
+        self.page.goto(self.url + destination)
+        expect(target.locator('.ask-answered')).to_contain_text('B')
+        expect(target).to_be_focused()
+        expect(self.page.locator('.ask-focused')).to_have_count(0)
+        report['blocks'].pop()
+        manifest.write_text(json.dumps(report))
+        self.page.reload()
+        expect(self.page.locator('.ask-controls')).to_have_count(3)
+        expect(self.page.locator('.ask-focused')).to_have_count(0)
+        self.assertEqual(answers.read_text(), saved)
+        self.assertFalse(list(peer.rglob('responses.json')))
+        self.assertEqual(writes, [])
+
+    def test_notification_offline(self):
+        # Exercise the real worker, including stale entries from older builds.
+        context = self.browser.new_context(service_workers='allow')
+        self.addCleanup(context.close)
+        context.route('https://fonts.googleapis.com/**', lambda route: route.abort())
+        context.route('https://fonts.gstatic.com/**', lambda route: route.abort())
+        page = context.new_page()
+        page.goto(self.url)
+        page.evaluate("navigator.serviceWorker.ready.then(() => true)")
+        page.wait_for_function("!!navigator.serviceWorker.controller")
+        targets = ['/r/alpha/middle?block=ask-0', '/alerts?project=alpha&id=same', '/api/alerts?live=1']
+        page.evaluate("""async targets => {
+            const cache = await caches.open('old-notification-fixture');
+            for (const path of targets) await cache.put(path, new Response('stale content'));
+        }""", targets)
+        response = page.goto(self.url + targets[0])
+        self.assertTrue(response.from_service_worker)
+        expect(page.locator('.ask-controls').first).to_be_visible()
+        self.stop_server(self.server)
+        for path in targets + ['/r/zeta/newest?block=missing']:
+            response = page.goto(self.url + path)
+            self.assertTrue(response.from_service_worker)
+            self.assertEqual(response.status, 503)
+            expect(page.locator('body')).to_contain_text('This item is unavailable')
+            expect(page.locator('.ask-controls, .al-card')).to_have_count(0)
+        self.assertFalse(list(self.root.rglob('responses.json')))
+
+    def test_notification_alert(self):
+        alerts = self.root / '.harness/alerts'
+
+        def seed_alert(project, item, state, year):
+            directory = alerts / project
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / (item + '.json')).write_text(json.dumps({
+                'schema': 'harness-deck/alert@1', 'project': project, 'id': item,
+                'title': project + ' incident', 'state': state, 'severity': 'warning',
+                'updated': f'{year}-01-01T00:00:00Z', 'notes': [{'text': 'Check ' + project}]
+            }))
+
+        seed_alert('alpha', 'same', 'resolved', 2024)
+        seed_alert('zeta', 'same', 'open', 2025)
+        for i in range(21):
+            seed_alert('alpha', f'newer-{i}', 'resolved', 2026)
+
+        def snapshot():
+            return {f: f.read_bytes() for f in alerts.glob('*/*.json')}
+
+        before = snapshot()
+        writes = []
+        self.page.on('request', lambda req: writes.append(req.url) if req.method != 'GET' else None)
+        for project, state in [('alpha', 'resolved'), ('zeta', 'open'), ('missing', None)]:
+            path = '/alerts?project=' + project + '&id=same'
+            destination = self.notification_tap(path)
+            self.assertEqual(destination, path)
+            self.page.goto(self.url + destination)
+            card = self.page.locator('#view-alerts .al-card')
+            if state:
+                expect(card).to_have_count(1)
+                expect(card.locator('.al-state')).to_contain_text(state)
+                expect(card.locator('.al-note-text')).to_have_text('Check ' + project)
+                if project == 'alpha':
+                    self.page.locator('.view-tab[data-view=inbox]').click()
+                self.page.locator('.view-tab[data-view=alerts]').click()
+                expect(self.page).to_have_url(self.url + '/alerts')
+                expect(self.page.locator('#view-alerts')).to_contain_text('zeta incident')
+                expect(self.page.locator('.al-resolved-list .al-card')).to_have_count(20)
+            else:
+                expect(self.page.locator('#view-alerts')).to_contain_text('unavailable')
+                expect(card).to_have_count(0)
+        self.page.get_by_role('link', name='all alerts').click()
+        expect(self.page.locator('.al-resolved-list .al-card')).to_have_count(20)
+
+        # Complete a stale linked request after a newer, successful tab refresh.
+        # A coincident watcher tick would mask a missing initial refresh.
+        self.page.route('**/events', lambda route: route.abort())
+        pending = []
+        self.page.route('**/api/alerts?live=1', lambda route: pending.append(route))
+        for view in ('alerts', 'inbox'):
+            with self.page.expect_request('**/api/alerts?live=1'):
+                self.page.goto(self.url + '/alerts?project=alpha&id=same')
+            expect(self.page.locator('#view-alerts')).to_contain_text('Loading alert')
+            self.page.locator(f'.view-tab[data-view={view}]').click()
+            tab = self.page.locator('.view-tab[data-view=alerts]')
+            expect(tab).to_contain_text('(1)')
+            with self.page.expect_event('requestfinished', predicate=lambda req: req.url.endswith('/api/alerts?live=1')):
+                pending.pop(0).fulfill(status=503, body='Unavailable')
+            self.page.evaluate("() => new Promise(requestAnimationFrame)")
+            expect(tab).to_contain_text('(1)')
+            expect(self.page.locator('#view-' + view)).to_be_visible()
+            expect(self.page.locator('#view-alerts')).to_contain_text('zeta incident')
+        self.assertEqual(snapshot(), before)
+        self.assertFalse(list((self.root / 'reports').rglob('responses.json')))
+        self.assertEqual(writes, [])
 
     def test_hosts_round_trip(self):
         # Exercise the actual loopback console and versioned peer API, not a mock.
@@ -183,6 +374,9 @@ class BrowserTests(unittest.TestCase):
         self.assertFalse((laptop / response).exists())
         send.click()
         expect(detail).to_contain_text('laptop confirmed it.')
+        # The confirmation starts follow-up detail and inbox reads. Drain
+        # their loopback routes before disposing the request context.
+        self.page.unroute_all(behavior='wait')
         for root, choice in [(self.root, 'Incremental rollout'), (laptop, 'Full rollout')]:
             answers = json.loads((root / response).read_text())['responses']
             self.assertEqual(answers['ask-0']['value'], choice)

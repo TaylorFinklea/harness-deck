@@ -203,7 +203,7 @@ func (s *Server) closedAskKeys() map[string]bool {
 	closed := map[string]bool{}
 	for _, e := range s.store.Entries() {
 		if e.OpenAsks == 0 || e.Archived {
-			closed[e.Project+"/"+e.Run] = true
+			closed[reportKey(e.Project, e.Run)] = true
 		}
 	}
 	return closed

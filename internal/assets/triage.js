@@ -345,9 +345,19 @@
     if (panel) setFocus(panel);
   });
 
-  // Initial focus: first unanswered block, if any. Skip when the user
-  // landed on a deep #anchor (they're targeting something specific).
-  if (!location.hash) {
+  // Notification links use the stable block ID. Never arm a different
+  // question if the requested block has been answered or removed.
+  var block = new URLSearchParams(location.search).get('block');
+  if (!location.hash && block !== null) {
+    var target = Array.from(document.querySelectorAll('#content > .panel[data-block-id]'))
+      .find(function (panel) { return panel.dataset.blockId === block; });
+    if (target) {
+      target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'start' });
+      if (target.querySelector('.ask-controls')) setFocus(target);
+    }
+  } else if (!location.hash) {
     var asks = unansweredBlocks();
     if (asks.length) setFocus(asks[0]);
   }

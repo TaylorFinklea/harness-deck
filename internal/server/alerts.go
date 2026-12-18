@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -301,19 +302,20 @@ func (s *Server) notifyAlert(a alerts.Alert) {
 	}
 	body = truncateBody(body)
 	tag := "alert:" + a.Project + ":" + a.ID
+	path := "/alerts?project=" + url.QueryEscape(a.Project) + "&id=" + url.QueryEscape(a.ID)
 	if s.testAlertNotifyFn != nil {
 		s.testAlertNotifyFn(a)
 		return
 	}
 	if s.pushEnabled() && s.subs != nil && s.subs.Count() > 0 {
-		go s.deliverPush(push.Payload{Title: title, Body: body, Tag: tag, URL: "/alerts", Project: a.Project})
+		go s.deliverPush(push.Payload{Title: title, Body: body, Tag: tag, URL: path, Project: a.Project})
 	}
 	s.notifMu.RLock()
 	dests := append([]notify.Destination(nil), s.cfg.Notifications...)
 	s.notifMu.RUnlock()
 	if len(dests) > 0 {
 		go notify.Fanout(context.Background(), notify.Notification{
-			Title: title, Body: body, Tag: tag, URL: s.cfg.BaseURL() + "/alerts", Project: a.Project,
+			Title: title, Body: body, Tag: tag, URL: s.cfg.BaseURL() + path, Project: a.Project,
 		}, dests, log.Printf)
 	}
 }

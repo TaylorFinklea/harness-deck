@@ -18,26 +18,25 @@ As of 2026-12-17
 - Choose local access, built-in Tailscale or system Tailscale in Hosts
 - Read and answer work from a laptop and homelab independently
 - Keep the last summaries visible when one host goes offline
-> The iPhone Simulator answered homelab work while the laptop was offline. Both dashboards showed the correct answers.
 ### [done] Archify reports
 - Import diagrams and explainers or collect them from enabled projects
 - Explore saved versions on desktop and phone
 > Codex and Claude Code diagrams collected locally and opened in a phone-sized browser
-### [done] Interactive iPhone Simulator trial
-- Answer the laptop and homelab independently and retry an offline host
-- Show “All Clear” only after every selected host returns a complete inbox
-> The trial keeps answers across app relaunches and discards its two server homes on exit
+### [done] Interactive and automated iPhone trials
+- Read reports at larger text sizes and add hosts with clearer connection guidance
+- Confirm or cancel an answer and retry a host after an outage
+> A repeatable Simulator check uses two independent computers and verifies the saved answers
 ### [done] Agent publishing and follow-up
-- Give completed work a quiet report, decisions an answer and incidents an alert
-- Check that the agent applied the answer and verified the repair
-> Codex and Claude Code both followed up in fresh sessions with the correct choice and a restored backup
+- Connect Codex and Claude Code and resume a decision from its original report
+- Distinguish project reports from central copies with the same name
+### [done] Open the right item from a notification
+- Open the original host’s question or alert even when a different host is selected
+> Simulated taps worked with the app running and closed. Opening an item left both hosts unchanged.
 ### [now] Release checks
-- Keep testing in Simulator until the app is ready for a physical phone and a separate Tailscale setup
-- Verify the signed package and service upgrade
-> Local Mac and Linux packages contain both executables
-### [next] Open the right item from a notification
-- Verify that a tap opens the exact alert or decision on its original host
-> Navigation is designed. Delivery and device checks are deferred.
+- Verify the signed package and service upgrade before everyday use
+> A private rehearsal preserved reports, settings and answers through upgrade and rollback
+### [next] Live phone testing
+- Check a physical iPhone and separate Tailscale setup when ready
 
 ## Later
 ### [later] Larkline view of the same STATUS.md
@@ -47,11 +46,11 @@ As of 2026-12-17
 - Try a real fixer and session hook for Alerts on your Mac
 
 ## Recently delivered
-- 2026-12-17 Added a two-host Simulator trial with offline recovery and reliable inbox status
+- 2026-12-17 Opened specific decisions and alerts from simulated notifications on iPhone and web
+- 2026-12-17 Automated two-host iPhone checks for answers, outages, recovery and large text
+- 2026-12-17 Made central and in-project answers discoverable in fresh agent sessions
+- 2026-12-17 Rehearsed a desktop upgrade and rollback with local and HTTPS settings
 - 2026-12-17 Verified Codex and Claude Code applied decisions and repaired a failed backup in isolated trials
-- 2026-12-16 Fixed status board overflow and checked answer routing through a host restart
-- 2026-12-16 Added optional private sharing and independent desktop and iPhone inboxes
-- 2026-12-16 Added opt-in Archify collection, version history and an isolated viewer
 
 ## Not verified
 - Real session hooks, configured fixers and notification delivery to an exact item

@@ -33,6 +33,19 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
+  // Notification targets require live data. A cached form can address an
+  // obsolete question. Never substitute a stale page or the dashboard shell.
+  const url = new URL(req.url);
+  const alertLink = url.pathname === '/alerts' && url.searchParams.has('project') && url.searchParams.has('id');
+  const reportLink = url.pathname.startsWith('/r/') && url.searchParams.has('block');
+  const liveAlerts = url.pathname === '/api/alerts' && url.searchParams.has('live');
+  if (url.origin === self.location.origin && (alertLink || reportLink || liveAlerts)) {
+    event.respondWith(fetch(req, {cache: 'no-store'}).catch(() => new Response(
+      'This item is unavailable. Reconnect to the original host and reload.',
+      {status: 503, headers: {'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store'}}
+    )));
+    return;
+  }
   // Imported reports, search results and viewer bytes follow live project visibility.
   let path;
   try { path = decodeURIComponent(new URL(req.url).pathname); } catch { return; }
@@ -100,19 +113,40 @@ self.addEventListener('push', (event) => {
   );
 });
 
-// Tapping a notification opens (or focuses) the deep-linked report.
+// Only accept dashboard routes emitted by this origin, including old pushes
+// without an item. Check the raw path before URL normalizes dot segments.
+function notificationPath(raw) {
+  if (raw === '/' || raw === '/alerts' || raw === '/agents') return raw;
+  if (typeof raw !== 'string' || /[\\\x00-\x1f\x7f]/.test(raw)) return '/';
+  try {
+    if (/[\x00-\x1f\x7f]/.test(decodeURIComponent(raw))) return '/';
+    const url = new URL(raw, self.location.origin);
+    if (url.origin !== self.location.origin) return '/';
+    if (/^\/alerts\?project=[\w.-]{1,200}&id=[\w.-]{1,200}$/.test(raw)) {
+      return [...url.searchParams.values()].some(v => v === '.' || v === '..') ? '/' : raw;
+    }
+    const report = /^\/r\/([^/?#]+)\/([^/?#]+)(?:\?block=[^&#]+|#sec-\d+)?$/.exec(raw);
+    if (report && !report.slice(1).map(decodeURIComponent).some(v => v === '.' || v === '..')) {
+      return url.pathname + url.search + url.hash;
+    }
+  } catch (_) { /* malformed escape or URL */ }
+  return '/';
+}
+
+async function openNotification(raw) {
+  const path = notificationPath(raw);
+  const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  for (const client of windows) {
+    if (client.frameType === 'nested' || new URL(client.url).origin !== self.location.origin) continue;
+    try {
+      const next = await client.navigate(path);
+      if (next) return await next.focus();
+    } catch (_) { /* client closed or cannot navigate; try another window */ }
+  }
+  if (self.clients.openWindow) return self.clients.openWindow(path);
+}
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const url = (event.notification.data && event.notification.data.url) || '/';
-  event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientsArr) => {
-      for (const c of clientsArr) {
-        if ('focus' in c) {
-          c.navigate(url).catch(() => {});
-          return c.focus();
-        }
-      }
-      if (self.clients.openWindow) return self.clients.openWindow(url);
-    })
-  );
+  event.waitUntil(openNotification(event.notification.data && event.notification.data.url));
 });

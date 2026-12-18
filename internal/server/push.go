@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"net/url"
 	"time"
 	"unicode/utf8"
 
@@ -136,7 +137,7 @@ func (s *Server) currentAskDigests() (map[string]askDigest, map[string]store.Ent
 		if e.OpenAsks == 0 || e.Archived {
 			continue
 		}
-		key := e.Project + "/" + e.Run
+		key := reportKey(e.Project, e.Run)
 		entries[key] = e
 		rep, _, err := s.store.Get(e.Project, e.Run)
 		if err != nil || rep == nil {
@@ -199,7 +200,7 @@ func (s *Server) notifyNewAsks(prev, cur map[string]askDigest, entries map[strin
 			// Web Push limits the aes128gcm record, so an oversized body is
 			// silently dropped by the push service. A preview still delivers.
 			body := truncateBody(prompt)
-			reportPath := "/r/" + entry.Project + "/" + entry.Run
+			reportPath := "/r/" + key + "?block=" + url.QueryEscape(id)
 			if havePush {
 				go s.deliverPush(push.Payload{
 					Title:   entry.Project + " — " + title,
@@ -220,7 +221,7 @@ func (s *Server) notifyNewAsks(prev, cur map[string]askDigest, entries map[strin
 					Title:   entry.Project + " — " + title,
 					Body:    body,
 					Tag:     key + ":" + id,
-					URL:     s.publicReportURL(entry.Project, entry.Run),
+					URL:     s.cfg.BaseURL() + reportPath,
 					Project: entry.Project,
 					Run:     entry.Run,
 				}, dests, log.Printf)
@@ -229,13 +230,41 @@ func (s *Server) notifyNewAsks(prev, cur map[string]askDigest, entries map[strin
 	}
 }
 
+// Use the same segment boundaries in watcher keys and navigation links, even
+// if a manifest project or run contains a slash or a literal percent escape.
+func reportKey(project, run string) string {
+	return url.PathEscape(project) + "/" + url.PathEscape(run)
+}
+
 // publicReportURL builds an absolute, externally-reachable URL for a
 // report — what Slack / Discord need so a click in chat lands on the
 // dashboard page. It defers to cfg.BaseURL() for the canonical origin
 // (PublicURL when set, otherwise scheme://host:port with a loopback
 // substitution for an unspecified bind), then appends the report path.
 func (s *Server) publicReportURL(project, run string) string {
-	return s.cfg.BaseURL() + "/r/" + project + "/" + run
+	return s.cfg.BaseURL() + "/r/" + reportKey(project, run)
+}
+
+// Encoded IDs and JSON escapes can exhaust the budget even for a short
+// preview. Reserve 86 bytes for the aes128gcm header, 16 for the tag and
+// one for the delimiter. Never truncate a link into a different item.
+func fitPush(p push.Payload) push.Payload {
+	fits := func() bool {
+		data, _ := json.Marshal(p)
+		return len(data) <= 4096-86-16-1
+	}
+	if fits() {
+		return p
+	}
+	p.Body = ""
+	if fits() {
+		return p
+	}
+	p = push.Payload{Title: "harness-deck", URL: p.URL}
+	if !fits() {
+		p.URL = "/"
+	}
+	return p
 }
 
 // deliverPush sends one payload to every stored subscription, dropping
@@ -246,6 +275,7 @@ func (s *Server) deliverPush(payload push.Payload) {
 	if len(subs) == 0 || s.pushKeys == nil {
 		return
 	}
+	payload = fitPush(payload)
 	sender := push.NewSender(s.pushKeys, s.pushSubject())
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()

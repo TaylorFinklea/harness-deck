@@ -156,7 +156,7 @@
 {{- end}}
 
 {{define "block-ask" -}}
-<section class="panel" data-vim-section id="{{.ID}}">
+<section class="panel" data-vim-section id="{{.ID}}" data-block-id="{{.Body.ID}}">
 {{template "panel-head" .}}
 <div class="panel-body">
 <div class="ask-prompt">{{md .Body.Prompt}}</div>
@@ -181,7 +181,7 @@
 {{- end}}
 
 {{define "block-decision" -}}
-<section class="panel" data-vim-section id="{{.ID}}">
+<section class="panel" data-vim-section id="{{.ID}}" data-block-id="{{.Body.ID}}">
 {{template "panel-head" .}}
 {{with .Body.Prompt}}<div class="panel-body" style="padding-bottom:0"><div class="ask-prompt">{{md .}}</div></div>{{end}}
 <div class="compare">
@@ -204,7 +204,7 @@
 {{- end}}
 
 {{define "block-approval" -}}
-<section class="panel" data-vim-section id="{{.ID}}">
+<section class="panel" data-vim-section id="{{.ID}}" data-block-id="{{.Body.ID}}">
 {{template "panel-head" .}}
 <div class="panel-body">
 {{with .Body.Prompt}}<div class="ask-prompt">{{md .}}</div>{{end}}

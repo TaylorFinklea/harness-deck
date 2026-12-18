@@ -22,6 +22,8 @@ window.HDAlerts = (function () {
   var inflight = {}; // alert key + action → request id, kept until success
   var notices = {};  // alert key → { text, level }
   var focusKey = null;
+  var params = new URLSearchParams(location.search);
+  var linked = location.pathname === '/alerts' && params.has('project') && params.has('id');
 
   function akey(a) { return a.project + '/' + a.id; }
 
@@ -135,6 +137,16 @@ window.HDAlerts = (function () {
   function render(data) {
     if (data) state = data;
     var all = state.alerts || [];
+    // Resolve against the full list, before hiding older resolved threads.
+    // Keep the same card (and its draft) visible across live state changes.
+    if (linked) {
+      var alert = all.find(function (a) {
+        return a.project === params.get('project') && a.id === params.get('id');
+      });
+      var message = state.loading ? 'Loading alert…' : 'This alert is unavailable.';
+      return [panel('alert', el('a', { href: '/alerts', text: 'all alerts' }),
+        [alert ? card(alert) : el('div', { role: 'status', text: message })])];
+    }
     var active = all.filter(function (a) { return a.state !== 'resolved'; });
     var resolved = all.filter(function (a) { return a.state === 'resolved'; }).slice(0, 20);
     var out = [];
@@ -234,9 +246,21 @@ window.HDAlerts = (function () {
     }
   });
 
+  // A live refresh keeps the thread open. Explicit tab or keyboard
+  // navigation returns Alerts to the full list, including newer incidents.
+  function leaveThread() {
+    if (!linked) return false;
+    linked = false;
+    var url = new URL(location.href);
+    url.searchParams.delete('project');
+    url.searchParams.delete('id');
+    history.replaceState(null, '', url);
+    return true;
+  }
+
   function activeCount() {
     return (state.alerts || []).filter(function (a) { return a.state !== 'resolved'; }).length;
   }
 
-  return { render: render, setData: function (d) { state = d || { alerts: [] }; }, activeCount: activeCount };
+  return { render: render, setData: function (d) { state = d || { alerts: [] }; }, activeCount: activeCount, leaveThread: leaveThread, isLinked: function () { return linked; } };
 })();

@@ -77,7 +77,7 @@
     return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
   }
   var beadsData = { repos: [], available: false }; // Backlog view data (/api/beads)
-  var alertsData = { alerts: [] }; // Alerts view data (/api/alerts)
+  var alertsData = { alerts: [], loading: true }; // Alerts view data (/api/alerts)
   var reportsLoaded = false; // set once the first /api/reports load lands
   var currentView = 'inbox';
   var trackedOpen = false;     // is the "tracked projects" panel expanded?
@@ -1176,6 +1176,16 @@
   }
 
   function showView(id) {
+    if (window.HDAlerts && HDAlerts.leaveThread()) {
+      document.getElementById('view-alerts').replaceChildren(...viewAlerts());
+      // Entering Alerts already refreshes it. Other tabs still need the
+      // active count if we left before the first linked fetch completed.
+      if (id !== 'alerts') refreshAlerts();
+    }
+    displayView(id);
+  }
+
+  function displayView(id) {
     var changed = currentView !== id;
     currentView = id;
     if (window.HDHosts) HDHosts.setActive(id === 'hosts');
@@ -1230,7 +1240,7 @@
     var focusRegion = active && active.closest('#tree') ? '#tree' : '#content';
     renderTree();
     renderContent();
-    showView(currentView);
+    displayView(currentView);
     refreshAsksCount();
     // Cursor-state lives across renders. ensureFocused snaps to a valid
     // row if the previous one got filtered out, then the highlight
@@ -1733,10 +1743,16 @@
      an action in the view, on entering the view, and once at startup. Always
      re-renders so the tab's active count stays current from any view. */
   function refreshAlerts() {
-    fetch('/api/alerts', { cache: 'no-store' })
+    var linked = window.HDAlerts && HDAlerts.isLinked();
+    fetch(linked ? '/api/alerts?live=1' : '/api/alerts', { cache: 'no-store' })
       .then(function (r) { return r.ok ? r.json() : null; })
+      .catch(function () { return null; })
       .then(function (d) {
-        if (!d) return;
+        // A slow response for a dismissed thread must never clear or
+        // replace a newer full alert list.
+        if (linked && !HDAlerts.isLinked()) return;
+        if (!d && !alertsData.loading && !linked) return;
+        if (!d) d = { alerts: [] };
         alertsData = d;
         if (window.HDAlerts) HDAlerts.setData(alertsData);
         // Before the first report load, a render would run the inbox cursor
