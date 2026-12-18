@@ -36,7 +36,7 @@ As of 2026-12-18
 - Read both hosts on desktop and reach the homelab from the phone with the laptop offline
 ### [now] Native notifications
 - Open new decisions, approvals and critical alerts on their own host from a generic banner
-> Simulated taps worked with the app running and closed. Opening an item left both hosts unchanged.
+> Each host has its own development key. Simulated taps opened the right item without changing it.
 
 ## Later
 ### [later] Larkline view of the same STATUS.md
@@ -44,7 +44,7 @@ As of 2026-12-18
 
 ## Needs you
 - Sign in to both built-in Tailscale devices and the iPhone using the same personal account
-- Sign in to Apple Developer for app-specific development push keys
+- Allow notifications on the iPhone and choose which connected hosts can send them
 
 ## Recently delivered
 - 2026-12-18 Installed the signed companion on iPhone and tested native notification rules with simulated delivery
