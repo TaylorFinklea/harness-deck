@@ -117,6 +117,36 @@ func TestInboundDenied(t *testing.T) {
 	}
 }
 
+func TestOwnerCheckForNativeDelivery(t *testing.T) {
+	n := fake()
+	id := n.verified(t)
+	pin := id.ownerPin()
+	other := id
+	other.node = "second"
+	if len(pin) != 64 || other.ownerPin() == pin {
+		t.Fatal("owner pin must distinguish nodes")
+	}
+	other = id
+	other.owner++
+	if other.ownerPin() == pin {
+		t.Fatal("owner pin must distinguish accounts")
+	}
+	check := func(key string, want int) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodHead, "/owner", nil)
+		r.Header.Set("X-Hdeck-IPC", key)
+		w := httptest.NewRecorder()
+		id.connect(n, "fixture").ServeHTTP(w, r)
+		if w.Code != want || w.Body.Len() != 0 {
+			t.Fatalf("got status %d, want %d without a body", w.Code, want)
+		}
+	}
+	check("", http.StatusForbidden)
+	check("fixture", http.StatusNoContent)
+	n.selfWho.Node.Tags = []string{"tag:local"}
+	check("fixture", http.StatusForbidden)
+}
+
 func TestConnectDenied(t *testing.T) {
 	const addr = peerHost + ":443"
 	for _, target := range []string{"127.0.0.1:443", "[::1]:443", peerIP + ":443", peerHost, peerHost + ":80",
@@ -192,7 +222,7 @@ func TestServe(t *testing.T) {
 			go func() { done <- run(ctx, cfg, func(e event) bool { ready <- e; return true }, n, n) }()
 			select {
 			case e := <-ready:
-				if e != (event{State: "ready", URL: "https://" + selfHost}) || listened != cfg.Share {
+				if e != (event{State: "ready", URL: "https://" + selfHost, OwnerPin: fake().verified(t).ownerPin()}) || listened != cfg.Share {
 					t.Fatal("incorrect ready state or listener")
 				}
 			case reason := <-done:

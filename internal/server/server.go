@@ -54,6 +54,7 @@ type Server struct {
 	handler http.Handler
 	// Push state. pushKeys is nil until the user runs `harness-deck vapid`;
 	// when nil the push endpoints return 503 and the watcher skips notifying.
+	native   *nativePush
 	pushKeys *push.Keys
 	subs     *push.Store
 	// usage is the footer usage monitor, or nil when no usage providers are
@@ -278,8 +279,6 @@ func (s *Server) Serve() error {
 	if s.cfg.Archify.AutoImport {
 		go s.collectArchify()
 	}
-	go s.watch(pollInterval)
-	go s.watchAlerts(pollInterval)
 	if s.agents != nil {
 		agentInterval := time.Duration(s.cfg.Agents.RefreshSec) * time.Second
 		if agentInterval <= 0 {
@@ -314,7 +313,14 @@ func (s *Server) Serve() error {
 			}
 		}()
 	}
-	return connect.Serve(s.cfg, s.GuardedHandler(), func(id, name string) http.Handler {
+	return connect.ServeWithSharing(s.cfg, s.GuardedHandler(), func(id, name string, sharing connect.Sharing) http.Handler {
+		// The manager now owns the private state lock. Initialize before either watcher.
+		s.native = openNativePush(config.Dir(), id, sharing)
+		if s.native != nil {
+			go s.runNative()
+		}
+		go s.watch(pollInterval)
+		go s.watchAlerts(pollInterval)
 		return newGuard(config.Default(), s.peerAPI(id, name))
 	})
 }

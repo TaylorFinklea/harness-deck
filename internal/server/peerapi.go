@@ -17,6 +17,9 @@ import (
 // request guards. Never delegate a peer request to the dashboard mux.
 func (s *Server) peerAPI(hostID, name string) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v1/device", func(w http.ResponseWriter, r *http.Request) {
+		s.peerDevice(w, r, hostID)
+	})
 	mux.HandleFunc("GET /api/v1/inbox", func(w http.ResponseWriter, r *http.Request) {
 		s.peerInbox(w, hostID, name)
 	})
@@ -47,10 +50,18 @@ func (s *Server) peerInbox(w http.ResponseWriter, hostID, name string) {
 		http.Error(w, "inbox unavailable", http.StatusInternalServerError)
 		return
 	}
+	slot, ctx := s.native.snapshot()
+	registered := ctx != nil && slot.Host == hostID && slot.Token != ""
+	var refs []notificationRef
 	var reports, signals []map[string]any
 	for _, e := range s.store.Entries() {
 		if e.Archived {
 			continue
+		}
+		if registered && e.OpenAsks > 0 {
+			for _, t := range s.liveReportTargets(e.Project, e.Run) {
+				refs = append(refs, slot.reference(t))
+			}
 		}
 		reports = append(reports, map[string]any{
 			"project": e.Project, "run": e.Run, "title": e.Title, "created": e.Created,
@@ -58,14 +69,24 @@ func (s *Server) peerInbox(w http.ResponseWriter, hostID, name string) {
 		})
 	}
 	for _, a := range list {
+		if registered && criticalOpen(a) {
+			refs = append(refs, slot.reference(alertTarget(a)))
+		}
 		signals = append(signals, map[string]any{
 			"project": a.Project, "id": a.ID, "state": a.State, "severity": a.Severity,
 			"title": a.Title, "count": a.Count, "updated": a.Updated, "pending": len(a.Pending()),
 		})
 	}
-	writeJSONStatus(w, http.StatusOK, map[string]any{
+	inbox := map[string]any{
 		"host_id": hostID, "name": name, "reports": reports, "alerts": signals,
-	})
+	}
+	if ctx != nil && slot.Host == hostID {
+		inbox["push_version"] = slot.Version
+		if registered {
+			inbox["notification_refs"] = refs
+		}
+	}
+	writeJSONStatus(w, http.StatusOK, inbox)
 }
 
 // Bind the version to this host, resource and durable contents. A retry

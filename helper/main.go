@@ -28,6 +28,7 @@ type config struct {
 }
 
 type event struct {
+	OwnerPin string `json:"owner_pin,omitempty"`
 	State    string `json:"state"`
 	URL      string `json:"url,omitempty"`
 	LoginURL string `json:"login_url,omitempty"`

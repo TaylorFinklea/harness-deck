@@ -108,7 +108,7 @@ func alertRaise(st *alerts.Store, args []string) {
 	project := fs.String("project", "", "project name (default: this repo's name)")
 	title := fs.String("title", "", "one-line summary (required)")
 	key := fs.String("key", "", "dedupe key; repeats of the same key bump one alert (default: from the title)")
-	sev := fs.String("severity", "warning", "info | warning | critical (warning and critical page the user)")
+	sev := fs.String("severity", "warning", "info | warning | critical (Web Push for warning and critical, native iPhone only for critical)")
 	detail := fs.String("detail", "", "a few lines of detail (markdown is shown as text)")
 	source := fs.String("source", "", "who is raising it, e.g. claude-code:backup-check")
 	link := fs.String("link", "", "optional link, e.g. /r/<project>/<run> for a report")

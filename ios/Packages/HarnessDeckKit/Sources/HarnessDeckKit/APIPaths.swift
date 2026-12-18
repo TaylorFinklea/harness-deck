@@ -7,12 +7,14 @@ public enum APIPath: Hashable, Sendable {
     case inbox
     case report(project: String, run: String)
     case alert(project: String, id: String)
+    case device
 
     var segments: [String] {
         switch self {
         case .inbox: ["api", "v1", "inbox"]
         case .report(let project, let run): ["api", "v1", "reports", project, run]
         case .alert(let project, let id): ["api", "v1", "alerts", project, id]
+        case .device: ["api", "v1", "device"]
         }
     }
 

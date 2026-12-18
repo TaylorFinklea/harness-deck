@@ -16,16 +16,15 @@ func (s *Server) registerAlertTools() {
 	s.register(Tool{
 		Name: "raise_alert",
 		Description: "Raise an alert when something needs the user's attention (a failing check, a " +
-			"blocked job, an incident needing intervention). Use sparingly: alerts page the user's " +
-			"phone. Raising again with the same key bumps the existing alert's count instead of " +
-			"paging again; raising on a resolved alert reopens it.",
+			"blocked job, an incident needing intervention). Reuse the same key to update the " +
+			"existing alert's count or reopen a resolved alert.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"project":  str("project name, usually the repo's directory name"),
 				"title":    str("one-line summary"),
 				"key":      str("dedupe key for this condition (default: derived from the title)"),
-				"severity": map[string]any{"type": "string", "enum": []string{"info", "warning", "critical"}, "description": "warning (default) and critical page the user; info does not"},
+				"severity": map[string]any{"type": "string", "enum": []string{"info", "warning", "critical"}, "description": "warning (default) and critical can trigger Web Push. Only critical can trigger native iPhone alerts. Use info for quiet items."},
 				"detail":   str("a few lines of detail"),
 				"source":   str("who is raising it, e.g. claude-code:backup-check"),
 				"link":     str("optional link, e.g. /r/<project>/<run> for a report"),

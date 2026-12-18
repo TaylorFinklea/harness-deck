@@ -1,5 +1,5 @@
 # Harness Deck status
-As of 2026-12-17
+As of 2026-12-18
 
 ## Shipped
 ### [done] Reports and dashboard
@@ -29,31 +29,32 @@ As of 2026-12-17
 ### [done] Agent publishing and follow-up
 - Connect Codex and Claude Code and resume a decision from its original report
 - Distinguish project reports from central copies with the same name
-### [done] Open the right item from a notification
-- Open the original host’s question or alert even when a different host is selected
+### [done] Desktop and homelab services
+- Run a signed desktop package at login and keep the homelab running independently
+> The upgrade preserved reports and answers. A homelab decision survived a service restart.
+### [now] Reach each host from the iPhone
+- Read both hosts on desktop and reach the homelab from the phone with the laptop offline
+### [now] Native notifications
+- Open new decisions, approvals and critical alerts on their own host from a generic banner
 > Simulated taps worked with the app running and closed. Opening an item left both hosts unchanged.
-### [now] Release checks
-- Verify the signed package and service upgrade before everyday use
-> A private rehearsal preserved reports, settings and answers through upgrade and rollback
-### [next] Live phone testing
-- Check a physical iPhone and separate Tailscale setup when ready
 
 ## Later
 ### [later] Larkline view of the same STATUS.md
 ### [later] Tickets view in place of the Beads backlog
 
 ## Needs you
-- Try a real fixer and session hook for Alerts on your Mac
+- Sign in to both built-in Tailscale devices and the iPhone using the same personal account
+- Sign in to Apple Developer for app-specific development push keys
 
 ## Recently delivered
+- 2026-12-18 Installed the signed companion on iPhone and tested native notification rules with simulated delivery
+- 2026-12-18 Set up an independent homelab inbox and verified publishing after restart
+- 2026-12-18 Verified fresh Codex and Claude Code sessions applied a decision and checked the repaired backup
+- 2026-12-18 Installed both signed Mac executables and verified the existing reports and answers
 - 2026-12-17 Opened specific decisions and alerts from simulated notifications on iPhone and web
-- 2026-12-17 Automated two-host iPhone checks for answers, outages, recovery and large text
-- 2026-12-17 Made central and in-project answers discoverable in fresh agent sessions
-- 2026-12-17 Rehearsed a desktop upgrade and rollback with local and HTTPS settings
-- 2026-12-17 Verified Codex and Claude Code applied decisions and repaired a failed backup in isolated trials
 
 ## Not verified
-- Real session hooks, configured fixers and notification delivery to an exact item
+- Real session hooks and configured fixers
 - Live Tailscale sign-in, cross-device access and a sleeping laptop on a real tailnet
-- Physical iPhone, signing, notarization and installation from a published package
+- Apple notification delivery and opening a live item on a physical iPhone
 - Archify and status boards on a physical phone, plus Archify generation through Copilot CLI

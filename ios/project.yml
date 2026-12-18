@@ -29,6 +29,9 @@ targets:
       base:
         DECK_APP_ID: dev.finklea.harnessdeck.companion
         PRODUCT_BUNDLE_IDENTIFIER: $(DECK_APP_ID)
+        # Development APNs only. Applied only when the app is signed: the
+        # unsigned Simulator and trial builds (CODE_SIGNING_ALLOWED=NO) skip it.
+        CODE_SIGN_ENTITLEMENTS: HarnessDeck/HarnessDeck.entitlements
         PRODUCT_NAME: HarnessDeck
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1"

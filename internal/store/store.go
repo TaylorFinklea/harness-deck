@@ -45,6 +45,8 @@ type Entry struct {
 	Path        string    `json:"-"`        // report.json path
 	ModTime     time.Time `json:"-"`        // report.json modification time
 	RespModTime time.Time `json:"-"`        // responses.json modification time, zero if absent
+	// A partial decode can leave OpenAsks at zero even when the answers are unreadable.
+	AnswersUnreadable bool `json:"-"`
 	// SearchText is the precomputed BlockText body for full-text search;
 	// kept out of the API payload and held in memory as a deliberate cache.
 	SearchText string `json:"-"`
@@ -377,6 +379,7 @@ func loadEntry(path, source string) (Entry, string, error) {
 	warn := ""
 	answers, aerr := respond.Load(e.Dir)
 	if aerr != nil {
+		e.AnswersUnreadable = true
 		warn = filepath.Join(e.Dir, respond.FileName) + ": " + aerr.Error()
 	}
 	for _, b := range rep.Blocks {

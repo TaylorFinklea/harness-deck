@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/TaylorFinklea/harness-deck/internal/config"
-	"github.com/TaylorFinklea/harness-deck/internal/store"
 )
 
 // scanWarnThreshold is the scan duration above which a WARN log line is emitted.
@@ -122,11 +121,11 @@ const askRetainTicks = 3
 // Keeping it as a plain struct makes the loop body a pure function of
 // inputs + side-effects, which is what lets tests drive it directly.
 type watchState struct {
-	lastSig     string                 // changeFingerprint after the last scan
-	prevAsks    map[string]askDigest   // ask digest set from the previous tick
-	prevEntries map[string]store.Entry // entry map from the previous tick
-	askMisses   map[string]int         // key:id → consecutive ticks an ask has been missing from cur
-	configMod   time.Time              // config.json mtime at the last tick (zero if absent)
+	lastSig     string               // changeFingerprint after the last scan
+	prevAsks    map[string]askDigest // ask digest set from the previous tick
+	prevTargets map[nativeTarget]bool
+	askMisses   map[string]int // key:id → consecutive ticks an ask has been missing from cur
+	configMod   time.Time      // config.json mtime at the last tick (zero if absent)
 }
 
 // initWatchState captures the baseline snapshot — identical to what the
@@ -134,8 +133,8 @@ type watchState struct {
 // fires for genuine deltas rather than re-firing the entire existing inbox.
 func (s *Server) initWatchState() watchState {
 	sig := s.changeFingerprint()
-	prevAsks, prevEntries := s.currentAskDigests()
-	return watchState{lastSig: sig, prevAsks: prevAsks, prevEntries: prevEntries, askMisses: map[string]int{}, configMod: configModTime()}
+	prevAsks, _, targets := s.currentAskDigests(nil)
+	return watchState{lastSig: sig, prevAsks: prevAsks, prevTargets: targets, askMisses: map[string]int{}, configMod: configModTime()}
 }
 
 // configModTime is config.json's mtime, or the zero time if it is absent
@@ -242,7 +241,7 @@ func (s *Server) tick(ws watchState) watchState {
 	changed := cur != ws.lastSig
 
 	nextAsks := ws.prevAsks
-	nextEntries := ws.prevEntries
+	nextTargets := ws.prevTargets
 	nextMisses := ws.askMisses
 	if changed {
 		// Only recompute digests when the store actually changed — no-op
@@ -250,7 +249,17 @@ func (s *Server) tick(ws watchState) watchState {
 		if s.testDigestCountFn != nil {
 			s.testDigestCountFn()
 		}
-		curAsks, curEntries := s.currentAskDigests()
+		curAsks, curEntries, targets := s.currentAskDigests(ws.prevTargets)
+		for t := range ws.prevTargets {
+			if !targets[t] {
+				s.native.forget(t)
+			}
+		}
+		for t := range targets {
+			if !ws.prevTargets[t] {
+				s.native.enqueue(t)
+			}
+		}
 		s.notifyNewAsks(ws.prevAsks, curAsks, curEntries)
 		s.hub.broadcast("reports")
 		// Carry forward briefly-vanished open asks so a transient read
@@ -258,10 +267,10 @@ func (s *Server) tick(ws watchState) watchState {
 		// asks whose report was intentionally closed (draft/answered/archived),
 		// so flipping such a report back to open fires exactly once.
 		nextAsks, nextMisses = mergeRetainedAsks(ws.prevAsks, curAsks, ws.askMisses, s.closedAskKeys())
-		nextEntries = curEntries
+		nextTargets = targets
 	}
 
-	return watchState{lastSig: cur, prevAsks: nextAsks, prevEntries: nextEntries, askMisses: nextMisses, configMod: nextConfigMod}
+	return watchState{lastSig: cur, prevAsks: nextAsks, prevTargets: nextTargets, askMisses: nextMisses, configMod: nextConfigMod}
 }
 
 // logScanTiming emits a scan-duration log line when the scan took longer

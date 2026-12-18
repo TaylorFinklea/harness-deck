@@ -6,6 +6,8 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"time"
 	"unicode/utf8"
 
@@ -130,21 +132,60 @@ type askDigest map[string]string
 // for one report is logged and silently dropped — the next poll will
 // retry, and the missed push is worth less than the risk of a watcher
 // crash.
-func (s *Server) currentAskDigests() (map[string]askDigest, map[string]store.Entry) {
+func (s *Server) currentAskDigests(previous map[nativeTarget]bool) (map[string]askDigest, map[string]store.Entry, map[nativeTarget]bool) {
+	targets := map[nativeTarget]bool{}
+	observed := map[string]bool{}
 	digests := map[string]askDigest{}
 	entries := map[string]store.Entry{}
 	for _, e := range s.store.Entries() {
-		if e.OpenAsks == 0 || e.Archived {
+		seedNative := s.native != nil && e.AnswersUnreadable && e.Status == "awaiting-review"
+		if (e.OpenAsks == 0 && !seedNative) || e.Archived {
+			observed[e.Dir] = true
 			continue
 		}
 		key := reportKey(e.Project, e.Run)
-		entries[key] = e
-		rep, _, err := s.store.Get(e.Project, e.Run)
+		rep, loaded, err := s.store.Get(e.Project, e.Run)
 		if err != nil || rep == nil {
 			log.Printf("harness-deck: ask digest skip %s: %v", key, err)
 			continue
 		}
-		answers, _ := respond.Load(e.Dir)
+		answers, answerErr := respond.Load(e.Dir)
+		if s.native != nil && loaded.Dir == e.Dir {
+			observed[e.Dir] = true
+			// Never treat a failed read as an answer or a new question.
+			// At startup seed the entire possible backlog. After startup
+			// retain only known targets still eligible in the report.
+			nativeAnswers := answers
+			if answerErr != nil {
+				nativeAnswers = respond.File{}
+			}
+			for _, t := range reportTargets(e, rep, nativeAnswers) {
+				if answerErr == nil || previous == nil || previous[t] {
+					targets[t] = true
+				}
+			}
+			// Lenient parsing can leave a broken decision body empty. Its
+			// ID may preserve a baseline but cannot trigger a new send.
+			if rep.Status == "awaiting-review" && !rep.Archived {
+				for _, b := range rep.Blocks {
+					if b.Body != nil || (b.Type != "approval" && b.Type != "decision") {
+						continue
+					}
+					var raw struct{ ID string }
+					if json.Unmarshal(b.Raw, &raw) != nil || raw.ID == "" {
+						continue
+					}
+					t := nativeTarget{"report", e.Project, e.Run, raw.ID, e.Dir}
+					if _, answered := nativeAnswers.Responses[raw.ID]; !answered && (previous == nil || previous[t]) {
+						targets[t] = true
+					}
+				}
+			}
+		}
+		if e.OpenAsks == 0 {
+			continue
+		}
+		entries[key] = e
 		d := askDigest{}
 		for _, b := range rep.Blocks {
 			if !manifest.InteractiveTypes[b.Type] {
@@ -163,7 +204,16 @@ func (s *Server) currentAskDigests() (map[string]askDigest, map[string]store.Ent
 			digests[key] = d
 		}
 	}
-	return digests, entries
+	// A corrupt manifest can drop out of the index for many scans. Keep
+	// its native baseline until we can read it or it is actually removed.
+	for t := range previous {
+		if !observed[t.source] {
+			if _, err := os.Stat(filepath.Join(t.source, "report.json")); !os.IsNotExist(err) {
+				targets[t] = true
+			}
+		}
+	}
+	return digests, entries, targets
 }
 
 // notifyNewAsks sends one push per ask that appeared in cur but not prev

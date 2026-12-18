@@ -133,10 +133,41 @@ func authenticatedIPC(key string, next http.Handler) http.Handler {
 	})
 }
 
+func (a *activation) helperOwnerCurrent() bool {
+	a.mu.Lock()
+	socket, key := a.dialSocket, a.key
+	a.mu.Unlock()
+	if key == "" || socket == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 4*time.Second)
+	defer cancel()
+	tr := &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, "http://helper/owner", nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("X-Hdeck-IPC", key)
+	res, err := tr.RoundTrip(req)
+	if err != nil {
+		return false
+	}
+	res.Body.Close()
+	return res.StatusCode == http.StatusNoContent
+}
+
 func readEvents(r io.Reader, a *activation) error {
 	scan := bufio.NewScanner(r)
 	for scan.Scan() {
-		var p progress
+		var p struct {
+			progress
+			OwnerPin string `json:"owner_pin"`
+		}
 		if json.Unmarshal(scan.Bytes(), &p) != nil {
 			break
 		}
@@ -147,7 +178,10 @@ func readEvents(r io.Reader, a *activation) error {
 			if _, err := peerURL(p.URL); err != nil {
 				return errors.New("invalid Tailscale address")
 			}
-			a.update(progress{State: "ready", URL: p.URL})
+			if pin, err := hex.DecodeString(p.OwnerPin); err != nil || len(pin) != 32 {
+				p.OwnerPin = ""
+			}
+			a.update(progress{State: "ready", URL: p.URL, ownerPin: p.OwnerPin})
 		case "login":
 			u, err := url.Parse(p.LoginURL)
 			if err != nil || u.Scheme != "https" || u.User != nil || (u.Host != "login.tailscale.com" && u.Host != "controlplane.tailscale.com") {

@@ -188,6 +188,10 @@ desktop and iPhone each connect to your selected hosts directly, so a sleeping
 laptop never hides work running on the homelab. See [Connect your hosts](docs/HOSTS.md)
 and the [iPhone companion](ios/README.md).
 
+The development app can opt into [native notifications](docs/NATIVE-PUSH.md)
+from each host for decisions, approvals and critical alerts. Banners contain
+no report text. Tap one to load the original item from its host.
+
 ![A homelab alert remains available while a laptop is offline, using synthetic data](docs/screenshots/hosts.png)
 
 ## Mobile (PWA) + push notifications

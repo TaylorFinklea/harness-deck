@@ -5,6 +5,8 @@ import SwiftUI
 struct HarnessDeckApp: App {
     @UIApplicationDelegateAdaptor(NotificationReceiver.self) private var notifications
     @State private var app: AppModel
+    /// Only the real app registers with APNs; the trial and demo never do.
+    private let registersForPush: Bool
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -17,6 +19,7 @@ struct HarnessDeckApp: App {
                 fatalError("Invalid trial setup. Run ios/trial.py again.")
             }
             _app = State(initialValue: model)
+            registersForPush = false
             return
         }
         #endif
@@ -24,11 +27,13 @@ struct HarnessDeckApp: App {
         // Synthetic, in-process data for screenshots and UI checks.
         if ProcessInfo.processInfo.arguments.contains("-demo") {
             _app = State(initialValue: Demo.model())
+            registersForPush = false
             return
         }
         #endif
         let store = try? PrivateStore(root: PrivateStore.defaultRoot())
         _app = State(initialValue: AppModel(store: store))
+        registersForPush = true
     }
 
     var body: some Scene {
@@ -36,6 +41,7 @@ struct HarnessDeckApp: App {
             RootView()
                 .environment(app)
                 .modifier(NotificationSheet(app: app, notifications: notifications))
+                .task { if registersForPush { notifications.attach(app) } }
                 // Hide report and alert content from the app switcher snapshot.
                 .overlay {
                     if scenePhase != .active {
@@ -45,7 +51,10 @@ struct HarnessDeckApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
-                Task { await app.refreshAll() }
+                Task {
+                    await app.refreshAll()
+                    await app.syncPush()
+                }
             }
         }
     }

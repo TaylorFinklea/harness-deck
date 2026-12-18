@@ -67,7 +67,8 @@ JSON
 
 For the native iPhone companion and multi-host dashboard, keep the default
 loopback settings and follow [Connect your hosts](HOSTS.md). Choose the
-connection in **Hosts** after starting the service.
+connection in **Hosts** after starting the service. For the development
+app, [native push](NATIVE-PUSH.md) is optional and configured per host.
 
 The following configuration is for sharing the **full web dashboard** using
 the legacy network rules. After changing an existing configuration, restart
@@ -523,9 +524,10 @@ curl http://127.0.0.1:7420/api/agents
 ## 11. Optional: alerts, session hooks and fixers
 
 The alerts view works with no setup: any agent can run
-`hdeck alert raise …` and the alert shows in the `alerts` tab, pages the phone
-(warning/critical, when push is set up), and fans out to the configured
-Slack/Discord/webhook destinations. Two optional pieces get the user's
+`hdeck alert raise …` and the alert shows in the `alerts` tab. Web Push and
+configured Slack, Discord or webhook destinations can notify on warnings
+and critical alerts. Native iPhone alerts are limited to open critical
+incidents. Two optional pieces get the user's
 instructions back to an agent faster.
 
 ### Session hooks (pick instructions up when a session starts)

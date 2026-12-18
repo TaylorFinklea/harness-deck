@@ -16,7 +16,8 @@ ios/
   project.yml                      XcodeGen spec (the .xcodeproj is generated and git-ignored)
   HarnessDeck/                     the app target: SwiftUI views only
     App/HarnessDeckApp.swift
-    App/NotificationReceiver.swift   handles a tap on an existing notification
+    App/NotificationReceiver.swift   notification taps, permission and the APNs token
+    HarnessDeck.entitlements       development APNs (applied only to signed builds)
     Views/                         Inbox, Reports, Hosts, detail screens
   DeckTrialUITests/                Simulator screen and banner checks
   trial.py, trial_checks.py        disposable hosts and test coordination
@@ -31,6 +32,7 @@ ios/
       AppModel.swift               hosts, parallel sync, merged feeds, filter
       DetailModel.swift            detail load/submit with conflict and uncertainty handling
       NotificationTarget.swift     resolves a destination against existing host pins
+      Push.swift                   per-host notification opt-in and registration
       ReportText.swift             native headings, lists, emphasis and code
       DemoData.swift               DEBUG-only synthetic data (previews, `-demo`)
     Tests/HarnessDeckKitTests/     XCTest; URLProtocol stubs, no network
@@ -99,8 +101,42 @@ For alerts use `"kind":"alert"` and omit `block_id`. The app looks up one
 saved host by its pinned ID and requests the current item from that host.
 A tap cannot add a host, set an address or submit an answer. An open
 question appears first. If it closed, the app shows the current report.
-Missing or offline items do not fall back to another computer. Only the
-Simulator trial requests permission. No device token or sender is involved.
+Missing or offline items do not fall back to another computer. The trial
+never registers for APNs.
+
+A real APNs notification carries only `{"hdeck":{"host_id":"<pin>","ref":"<64 hex>"}}`
+and a generic alert. On a tap the app needs exactly one saved host with that
+pin. It reads that host's inbox live, never the saved copy. The reference
+must match exactly one `notification_refs` entry. The app then opens that
+item's current detail and doesn't act on it. If the host is offline or the
+item is no longer waiting, the app says so.
+
+## iPhone notifications (development)
+
+Each host has its own **Hosts → host → Notify This iPhone** switch with a
+visible delivery state. iOS asks for permission only when you first turn a
+host on. The switch is offered once a live sync shows the host can send
+notifications (`push_version`). The steps are:
+
+1. A fresh inbox read verifies the pinned `host_id` and supplies `push_version`.
+2. The app posts `/api/v1/device` to that HTTPS host with a new `request_id`.
+   The body also carries a random `device_id` that is private to that host
+   and saved on the iPhone. When enabling it adds the APNs token in lowercase
+   hex. The token stays in memory and is never saved.
+3. Only a `200` naming the pinned host and the requested state counts. A
+   mismatched or unreadable reply leaves the outcome unknown.
+
+The app re-sends the token when it first arrives in a launch or when it
+changes. A `409` is never retried automatically, so the app never takes
+over another device's slot. Turning a host off is saved before anything is
+sent. If the host can't confirm, the row shows a warning and the app tries
+again on the next launch or return to the foreground. It never turns the
+host back on. Removing a host first turns its notifications off. If the
+host can't confirm, the app warns before removing it.
+
+The app target carries `aps-environment = development` for physical-device
+builds signed with your own team. Unsigned Simulator and trial builds skip
+entitlements.
 
 ## Build and test
 
@@ -200,9 +236,11 @@ production signing.
     state.
   - Any other error is shown as the server's plain-text message (sanitized,
     280 characters at most).
-- **Out of scope by design:** push notifications (APNs), accounts, terminal
-  or herdr access, agent instructions, fixers, deletion and any admin
-  action.
+- **Notifications reveal nothing.** The APNs alert is generic. The payload
+  holds only the host pin and an opaque reference. Tokens, device ids and
+  raw errors are never logged or shown. Inbox push fields are never cached.
+- **Out of scope by design:** production APNs, accounts, terminal or herdr
+  access, agent instructions, fixers, deletion and any admin action.
 
 ## Remote API v1 (what the app expects)
 
@@ -211,11 +249,12 @@ on its own.
 
 | Request | Response (200, JSON object) |
 |---|---|
-| `GET /api/v1/inbox` | `{host_id, name, reports:[{project, run, title, created, harness, status, verdict, open_asks}], alerts:[{project, id, state, severity, title, count, updated, pending}]}` |
+| `GET /api/v1/inbox` | `{host_id, name, reports:[{project, run, title, created, harness, status, verdict, open_asks}], alerts:[{project, id, state, severity, title, count, updated, pending}], push_version?, notification_refs?:[{ref, kind, project, id, block_id?}]}` |
 | `GET /api/v1/reports/{project}/{run}` | `{host_id, version, title, text, questions:[{id, prompt, mode, options}]}` (unanswered questions only) |
 | `GET /api/v1/alerts/{project}/{id}` | `{host_id, version, title, text, state, notes:[{by, kind, text, at}]}` |
 | `POST /api/v1/reports/{project}/{run}` | body `{host_id, version, request_id, block, value, values?, note?}` |
 | `POST /api/v1/alerts/{project}/{id}` | body `{host_id, version, request_id, action: "ack"\|"resolve"\|"reopen"\|"", kind: "comment", text?}` (`action: ""` adds a note) |
+| `POST /api/v1/device` | body `{host_id, version: push_version, request_id, device_id, enabled, token?}` → `{host_id, enabled}` |
 
 - `mode` is one of `choice | multi | text | yesno | decision | approval`.
 - For `multi`, `values` lists the selection in the host's option order, and
@@ -235,6 +274,6 @@ on its own.
 
 - A live connection to a real tailnet and a physical phone still need verification.
 - Before distribution, review signing, the existing brand icon and privacy disclosures.
-- Notification delivery and background refresh are deferred. The app syncs
-  at launch, when it comes back to the foreground and on pull-to-refresh.
-  Simulator banners exercise navigation only.
+- APNs delivery to a physical iPhone still needs a signed device build and a
+  host with APNs set up. Background refresh is deferred. The app syncs at
+  launch, when it returns to the foreground and on pull-to-refresh.

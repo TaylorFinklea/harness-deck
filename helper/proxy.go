@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -15,6 +17,12 @@ import (
 )
 
 var quiet = log.New(io.Discard, "", 0)
+
+// This binding travels only over the private parent pipe. The same device
+// name can be reassigned after removing a node or changing accounts.
+func (id identity) ownerPin() string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("deck/%d/%s", uint64(id.owner), id.node))))
+}
 
 func privateCore(path string) bool {
 	return private(filepath.Dir(path), os.ModeDir|0700) && private(path, os.ModeSocket|0600)
@@ -49,7 +57,7 @@ func serve(ctx context.Context, c config, send emit, s network, id identity) str
 		defer start(ln, id.inbound(c.CoreSocket, c.Key)).Close()
 	}
 	defer start(dial, id.connect(s, c.Key)).Close()
-	if !send(event{State: "ready", URL: "https://" + id.host}) {
+	if !send(event{State: "ready", URL: "https://" + id.host, OwnerPin: id.ownerPin()}) {
 		return "parent pipe unavailable"
 	}
 	select {
@@ -114,6 +122,17 @@ func (id identity) connect(s network, key string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Hdeck-IPC")), []byte(key)) != 1 {
 			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		// Only the core can ask this over the authenticated Unix socket.
+		if key != "" && r.Method == http.MethodHead && r.RequestURI == "/owner" {
+			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+			defer cancel()
+			if !id.owns(ctx, id.addr, id.node) {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		host, port, err := net.SplitHostPort(r.RequestURI)

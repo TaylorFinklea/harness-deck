@@ -132,7 +132,7 @@ func TestNotificationLinks(t *testing.T) {
 		Notifications: []notify.Destination{{Type: "webhook", URL: recorder.URL}},
 	})
 	s.store.Scan(nil)
-	asks, entries := s.currentAskDigests()
+	asks, entries, _ := s.currentAskDigests(nil)
 	s.notifyNewAsks(nil, asks, entries)
 	s.notifyAlert(alerts.Alert{Project: "alpha", ID: "issue-1"})
 	want := map[string]bool{

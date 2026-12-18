@@ -304,7 +304,8 @@ When the configured notify command runs, it receives:
 Alerts are separate from reports. A report is the finished artifact of a run;
 an alert is a short signal that something needs the user **now** (a failing
 check, a stuck job, something only they can fix). Raise one only when that is
-true: `warning` and `critical` alerts page the user's phone.
+true. Both `warning` and `critical` can trigger Web Push. Only `critical`
+can trigger a native iPhone banner.
 
 Alerts are written through harness-deck, never as files you author: the CLI
 (`harness-deck alert …`), the MCP tools, or `POST /api/alerts`. They live at

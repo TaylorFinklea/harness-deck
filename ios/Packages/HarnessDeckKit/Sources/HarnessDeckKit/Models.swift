@@ -18,6 +18,12 @@ public struct InboxResponse: Codable, Equatable, Sendable {
     public var alerts: [AlertSummary]
     /// Keep readable rows, but never infer an empty inbox from a partial response.
     public private(set) var isIncomplete = false
+    /// Present only when the host can send iPhone notifications. Live data:
+    /// it is never written to the summary cache.
+    public var pushVersion: String?
+    /// References for open items that may have notified this iPhone. Live
+    /// data, never cached; only used to resolve a notification tap.
+    public var notificationRefs: [NotificationRef] = []
 
     public init(hostID: String, name: String, reports: [ReportSummary] = [], alerts: [AlertSummary] = []) {
         self.hostID = hostID
@@ -26,8 +32,13 @@ public struct InboxResponse: Codable, Equatable, Sendable {
         self.alerts = alerts
     }
 
+    // The encoder only writes these keys, so push fields never reach disk.
     enum CodingKeys: String, CodingKey {
         case hostID = "host_id", name, reports, alerts
+    }
+
+    enum PushKeys: String, CodingKey {
+        case pushVersion = "push_version", notificationRefs = "notification_refs"
     }
 
     public init(from decoder: Decoder) throws {
@@ -39,6 +50,42 @@ public struct InboxResponse: Codable, Equatable, Sendable {
         alerts = c.inboxRows(.alerts, dropped: &dropped)
         isIncomplete = dropped || reports.contains { !$0.isAddressable || !$0.hasAskCount }
             || alerts.contains { !$0.isAddressable }
+        let push = try decoder.container(keyedBy: PushKeys.self)
+        let version = (try? push.decodeIfPresent(String.self, forKey: .pushVersion)) ?? nil
+        pushVersion = version.flatMap { $0.isEmpty ? nil : $0 }
+        // Absent, null and malformed all mean "no references".
+        notificationRefs = push.lenientArray(.notificationRefs).filter(\.isValid)
+    }
+}
+
+/// One `notification_refs` entry: an opaque host-made reference to an open
+/// item, with the identifiers needed to open it.
+public struct NotificationRef: Decodable, Equatable, Hashable, Sendable {
+    public var ref: String
+    public var kind: ItemKey.Kind
+    public var project: String
+    public var id: String
+    public var blockID: String?
+
+    public init(ref: String, kind: ItemKey.Kind, project: String, id: String, blockID: String? = nil) {
+        self.ref = ref
+        self.kind = kind
+        self.project = project
+        self.id = id
+        self.blockID = blockID
+    }
+
+    enum CodingKeys: String, CodingKey { case ref, kind, project, id, blockID = "block_id" }
+
+    /// 64 lowercase hex characters, the only reference form the app accepts.
+    public static func isRef(_ s: String) -> Bool {
+        s.utf8.count == 64 && s.utf8.allSatisfy { (0x30...0x39).contains($0) || (0x61...0x66).contains($0) }
+    }
+
+    /// Report refs name their block; alert refs never do.
+    var isValid: Bool {
+        Self.isRef(ref) && !project.isEmpty && !id.isEmpty
+            && (kind == .report ? blockID?.isEmpty == false : blockID == nil)
     }
 }
 

@@ -381,11 +381,13 @@ rewriting other fields.
 
 ## Where the notifications go
 
-Once your reports are flowing, you control where new-ask notifications
-land. By default harness-deck delivers them to:
+Each host can deliver notifications through these optional channels.
 
 - **Web Push** — installed PWA on your phone or browser (after running
   `harness-deck vapid` and subscribing in `/settings`).
+- **Native iPhone** — the development app can opt into generic banners
+  for new unanswered `decision` and `approval` blocks in `awaiting-review`
+  reports and for critical alerts. Ordinary `ask` blocks stay quiet.
 - **Configured fan-out destinations** — Slack incoming webhooks,
   Discord webhooks, or generic HTTP webhooks listed under
   `notifications` in `config.json`. See the README's "Notification
@@ -410,7 +412,8 @@ harness-deck alert raise --title "Nightly backup failed" --key nightly-backup \
 
 - Use a stable `--key` per condition. A check that runs every 10 minutes and
   raises the same key bumps one alert's count; the user is paged once.
-- `warning` and `critical` page the phone; `info` just lists.
+- `warning` and `critical` can trigger Web Push. Only `critical` can trigger
+  a native iPhone banner. Use `info` for items that can wait.
 - When the condition clears, resolve it yourself:
   `harness-deck alert resolve --id <id> "backup ran clean"`.
 

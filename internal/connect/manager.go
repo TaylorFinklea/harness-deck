@@ -5,6 +5,7 @@ package connect
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -45,6 +46,7 @@ type settings struct {
 }
 
 type progress struct {
+	ownerPin string // built-in only, never serialized by the console
 	State    string `json:"state"`
 	URL      string `json:"url"`
 	LoginURL string `json:"login_url"`
@@ -69,6 +71,7 @@ type activation struct {
 	mu        sync.Mutex
 	progress
 	dialSocket, key string
+	verifyOwner     func() bool // set before reporting system listener readiness
 }
 
 func (a *activation) update(p progress) {
@@ -318,7 +321,46 @@ func ConsoleURL() string {
 	return fmt.Sprintf("http://127.0.0.1:%d", port)
 }
 
+// Sharing returns the current owner-only listener lifetime and opaque identity.
+// The sender requests a live owner check before contacting Apple.
+type Sharing func(verify bool) (context.Context, string)
+
+func (m *Manager) sharing(verify bool) (context.Context, string) {
+	m.mu.Lock()
+	a, sel, owner := m.active, m.settings.Selection, m.settings.SystemOwner
+	m.mu.Unlock()
+	if a == nil || !sel.Share || a.ctx.Err() != nil {
+		return nil, ""
+	}
+	p := a.current()
+	if p.State != "ready" || p.URL == "" {
+		return nil, ""
+	}
+	switch sel.Mode {
+	case "system":
+		if owner == "" {
+			return nil, ""
+		}
+		if verify && (a.verifyOwner == nil || !a.verifyOwner()) {
+			return nil, ""
+		}
+	case "builtin":
+		// Older helpers can still serve the inbox, but cannot enroll a phone.
+		owner = p.ownerPin
+		if owner == "" || (verify && !a.helperOwnerCurrent()) {
+			return nil, ""
+		}
+	default:
+		return nil, ""
+	}
+	return a.ctx, fmt.Sprintf("%x", sha256.Sum256([]byte(sel.Mode+"|"+owner+"|"+p.URL)))
+}
+
 func Serve(cfg config.Config, legacy http.Handler, api func(string, string) http.Handler) error {
+	return ServeWithSharing(cfg, legacy, func(id, name string, _ Sharing) http.Handler { return api(id, name) })
+}
+
+func ServeWithSharing(cfg config.Config, legacy http.Handler, api func(string, string, Sharing) http.Handler) error {
 	m, err := openManager(cfg, Home())
 	if err != nil {
 		return err
@@ -334,7 +376,7 @@ func Serve(cfg config.Config, legacy http.Handler, api func(string, string) http
 	}
 	defer ln.Close()
 	port = ln.Addr().(*net.TCPAddr).Port
-	m.remote = api(m.settings.HostID, m.name)
+	m.remote = api(m.settings.HostID, m.name, m.sharing)
 	m.legacy = legacy
 	addrFile := filepath.Join(m.dir, "port")
 	if err := jsonfile.AtomicWrite(addrFile, []byte(fmt.Sprint(port)), 0600); err != nil {
@@ -342,7 +384,9 @@ func Serve(cfg config.Config, legacy http.Handler, api func(string, string) http
 	}
 	defer os.Remove(addrFile)
 	fmt.Printf("harness-deck · local dashboard http://%s\n", ln.Addr())
+	m.mu.Lock()
 	m.activate()
+	m.mu.Unlock()
 	defer m.stop()
 	return newServer(m.console(ln.Addr().String())).Serve(ln)
 }

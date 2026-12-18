@@ -56,8 +56,10 @@ your peer list, proxy requests to another peer or change network settings.
 The local console trusts processes on this computer. Use it on a trusted
 single-user machine and keep its loopback address out of reverse proxies.
 
-The peer API only serves `/api/v1/inbox`, `/api/v1/reports/{project}/{run}`
-and `/api/v1/alerts/{project}/{id}`. Writes can answer open questions and
+The peer API serves `/api/v1/inbox`, `/api/v1/reports/{project}/{run}`
+and `/api/v1/alerts/{project}/{id}`. A host configured for
+[native push](NATIVE-PUSH.md) also accepts registration and removal of
+one phone at `POST /api/v1/device`. Item writes can answer open questions and
 acknowledge, comment on, resolve or reopen alerts. They require the host ID,
 current version and a request ID. Answers trigger existing configured response
 notifications. Clients record a stable host ID on initial connection and
@@ -101,7 +103,8 @@ The existing PWA and Web Push use the full HTTPS dashboard. Switching away
 from that listener removes access at its old address. Existing notification
 destinations and configured public URLs are preserved. Review those settings
 separately if you want to stop notifications. The native companion refreshes
-directly and does not register for push.
+directly. Its optional development notifications use each host's own Apple
+push credentials and work with owner-only sharing.
 
 ### Opening a notification
 
@@ -111,7 +114,8 @@ question's block ID, so reordering the report keeps the same destination.
 If the question was removed, the link opens the report without selecting a
 replacement. Older links still open their original dashboard pages.
 
-The [iPhone trial](../ios/README.md#run-the-automated-trial) exercises taps
-with simulated banners. The phone uses its own saved host list. Neither
-opening a web link nor tapping a native banner answers a question or
-acknowledges an alert.
+For a native banner, the phone checks the original saved host and looks up
+an opaque reference in its live inbox. It shows the current item only if the
+match is unique. The [iPhone trial](../ios/README.md#run-the-automated-trial)
+exercises navigation with simulated banners. Opening a notification never
+answers a question or acknowledges an alert.

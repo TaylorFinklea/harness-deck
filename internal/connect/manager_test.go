@@ -138,7 +138,7 @@ func TestHelperAndSystemLifecycle(t *testing.T) {
 	}
 	write(m.helper, `if [ "$1" = "version" ]; then echo 1; exit; fi
 read -r config
-echo '{"state":"ready","url":"https://work.synthetic.ts.net"}'
+echo '{"state":"ready","url":"https://work.synthetic.ts.net","owner_pin":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}'
 exec /bin/cat
 `)
 	if err := m.change(builtin, false, false); err != nil {
@@ -153,6 +153,13 @@ exec /bin/cat
 	if err := os.Mkdir(st, 0700); err != nil {
 		t.Fatal(err)
 	}
+	life, pin := m.sharing(false)
+	if life == nil || len(pin) != 64 {
+		t.Fatal("missing shared helper identity")
+	}
+	if live, _ := m.sharing(true); live != nil {
+		t.Fatal("sender trusted helper without a live owner check")
+	}
 	t.Setenv("PATH", dir)
 	write(filepath.Join(dir, "tailscale"), `[ "$1" = "status" ] || exit 2
 echo '{"BackendState":"Running","Self":{"UserID":42,"DNSName":"device.tail.ts.net."}}'
@@ -162,6 +169,9 @@ echo '{"BackendState":"Running","Self":{"UserID":42,"DNSName":"device.tail.ts.ne
 	}
 	if s := waitFor(t, m, "ready"); s.Share || s.URL != "" {
 		t.Fatal("dial-only mode sharing")
+	}
+	if next, _ := m.sharing(false); next != nil || life.Err() == nil {
+		t.Fatal("retired helper still available to sender")
 	}
 	if _, err := os.Stat(dirIPC); !os.IsNotExist(err) {
 		t.Fatal("helper sockets left behind")
@@ -408,5 +418,85 @@ func TestLiveSystemAccountChangeRetiresListener(t *testing.T) {
 	st.Self.UserID = 73
 	if a.checkSystemOwner(st, approved, st.Self.DNSName) || ctx.Err() == nil || a.current().State != "error" || a.current().URL != "" {
 		t.Fatal("changed account still active")
+	}
+}
+
+func TestBuiltinSharingIdentity(t *testing.T) {
+	m := testManager(t, config.Default())
+	m.settings.Selection = Selection{Mode: "builtin", Share: true}
+	read := func(pin string) string {
+		line := fmt.Sprintf(`{"state":"ready","url":"https://test.example.ts.net","owner_pin":%q}`, pin)
+		_ = readEvents(strings.NewReader(line), m.active)
+		_, owner := m.sharing(false)
+		raw, err := json.Marshal(m.status())
+		if err != nil || strings.Contains(string(raw), "owner_pin") || len(pin) == 64 && strings.Contains(string(raw), pin) {
+			t.Fatal("private helper binding leaked to console")
+		}
+		return owner
+	}
+	if read("") != "" || read("invalid") != "" {
+		t.Fatal("unverified helper can enable delivery")
+	}
+	first := read(strings.Repeat("a", 64))
+	if first == "" || first == read(strings.Repeat("b", 64)) {
+		t.Fatal("node replacement reused the original registration")
+	}
+	dir, err := os.MkdirTemp("/tmp", "deck-owner-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	socket := filepath.Join(dir, "test.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: authenticatedIPC("fixture", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodHead || r.URL.Path != "/owner" {
+			http.Error(w, "wrong request", http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))}
+	go srv.Serve(ln)
+	defer srv.Close()
+	m.active.dialSocket, m.active.key = socket, "fixture"
+	if ctx, _ := m.sharing(true); ctx == nil {
+		t.Fatal("valid owner check failed")
+	}
+	m.active.key = "different"
+	if ctx, _ := m.sharing(true); ctx != nil {
+		t.Fatal("unauthenticated owner check succeeded")
+	}
+}
+
+func TestSharingIdentity(t *testing.T) {
+	m := testManager(t, config.Default())
+	if ctx, _ := m.sharing(false); ctx != nil {
+		t.Fatal("local mode shares")
+	}
+	if w := call(m, "hosts/"+m.settings.HostID+"/device", `{}`, nil); w.Code != 404 && w.Code != 405 {
+		t.Fatal("console forwarded enrollment")
+	}
+	m.settings.Selection = Selection{Mode: "custom", Share: true}
+	m.active.update(progress{State: "ready", URL: "https://example.invalid"})
+	if ctx, _ := m.sharing(false); ctx != nil {
+		t.Fatal("legacy listener shares")
+	}
+	m.settings.Mode = "system"
+	m.settings.SystemOwner = "test owner"
+	m.active.verifyOwner = func() bool { return false }
+	if ctx, _ := m.sharing(true); ctx != nil {
+		t.Fatal("failed owner recheck")
+	}
+	m.active.verifyOwner = func() bool { return true }
+	ctx, id := m.sharing(true)
+	m.settings.SystemOwner = "different"
+	if _, next := m.sharing(true); ctx == nil || id == next {
+		t.Fatal("no system owner binding")
+	}
+	m.active.cancel()
+	if ctx, _ := m.sharing(false); ctx != nil {
+		t.Fatal("retired system listener shares")
 	}
 }

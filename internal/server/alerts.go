@@ -245,9 +245,10 @@ func (s *Server) handleAlertLog(w http.ResponseWriter, r *http.Request) {
 
 // alertWatchState is the alerts watcher's memory between ticks.
 type alertWatchState struct {
-	sig   string
-	known map[string]string // project/id → state at last tick
-	init  bool
+	sig      string
+	known    map[string]string // project/id → state at last tick
+	critical map[string]bool
+	init     bool
 }
 
 // tickAlerts notices alert files changed by other processes (CLI, MCP),
@@ -263,9 +264,16 @@ func (s *Server) tickAlerts(prev alertWatchState) alertWatchState {
 		return prev
 	}
 	known := make(map[string]string, len(list))
+	critical := map[string]bool{}
 	for _, a := range list {
 		k := a.Project + "/" + a.ID
 		known[k] = a.State
+		if s.native != nil && criticalOpen(a) {
+			critical[k] = true
+			if prev.init && !prev.critical[k] {
+				s.native.enqueue(alertTarget(a))
+			}
+		}
 		if !prev.init || a.Severity == alerts.SeverityInfo || !a.Active() {
 			continue
 		}
@@ -274,10 +282,26 @@ func (s *Server) tickAlerts(prev alertWatchState) alertWatchState {
 			s.notifyAlert(a)
 		}
 	}
+	// List skips unreadable files. A temporary read failure must not
+	// turn an existing critical alert into a new one on recovery.
+	for key := range prev.critical {
+		if critical[key] {
+			continue
+		}
+		project, id, _ := strings.Cut(key, "/")
+		if _, seen := known[key]; !seen {
+			a, err := s.alerts.Get(project, id)
+			if !errors.Is(err, alerts.ErrNotFound) && (err != nil || a.Schema != alerts.Schema || criticalOpen(a)) {
+				critical[key] = true
+				continue
+			}
+		}
+		s.native.forget(nativeTarget{Kind: "alert", Project: project, ID: id})
+	}
 	if prev.init {
 		s.hub.broadcastEvent("alerts", "changed")
 	}
-	return alertWatchState{sig: sig, known: known, init: true}
+	return alertWatchState{sig: sig, known: known, critical: critical, init: true}
 }
 
 func (s *Server) watchAlerts(interval time.Duration) {

@@ -15,6 +15,9 @@ public struct HostRecord: Codable, Equatable, Hashable, Identifiable, Sendable {
     public var pinnedHostID: String?
     public var lastSync: Date?
     public var added: Date
+    /// iPhone notification opt-in for this host. nil until the user first
+    /// turns notifications on. Private: never shown, logged or cached.
+    public internal(set) var push: PushSettings?
 
     public init(id: UUID = UUID(), baseURL: URL, serverName: String = "", pinnedHostID: String? = nil,
                 lastSync: Date? = nil, added: Date = Date()) {

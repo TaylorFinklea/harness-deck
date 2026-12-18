@@ -192,6 +192,10 @@ func (m *Manager) system(a *activation, s Selection, approved string) error {
 	srv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: certificate}
 	stop := context.AfterFunc(a.ctx, func() { srv.Close() })
 	defer stop()
+	a.verifyOwner = func() bool {
+		st, err := readSystemStatus(a.ctx, bin)
+		return err == nil && a.checkSystemOwner(st, approved, initial.Self.DNSName)
+	}
 	a.update(progress{State: "ready", URL: fmt.Sprintf("https://%s", address)})
 	return srv.ServeTLS(ln, "", "")
 }

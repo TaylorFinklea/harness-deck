@@ -151,7 +151,7 @@ public final class APIClient: Sendable {
         if let pinned, pinned != got { throw .identityMismatch(expected: pinned, got: got) }
     }
 
-    private func request(_ path: APIPath, host: HostRecord) throws(APIError) -> URLRequest {
+    func request(_ path: APIPath, host: HostRecord) throws(APIError) -> URLRequest {
         #if DEBUG && targetEnvironment(simulator)
         if let trial { return try trial.request(path, host: host) }
         #endif
@@ -171,7 +171,7 @@ public final class APIClient: Sendable {
     }
 
     /// Performs a request and returns the body of a 200 response.
-    private func perform(_ req: URLRequest) async throws(APIError) -> Data {
+    func perform(_ req: URLRequest) async throws(APIError) -> Data {
         var data = Data()
         let response: URLResponse
         do {

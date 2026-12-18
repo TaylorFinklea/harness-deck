@@ -52,6 +52,9 @@ public struct HostState: Equatable, Sendable {
     // Only a verified detail opened after the last failed inbox read can write.
     var authority = UUID()
     public var error: APIError?
+    /// iPhone notification delivery for this host, this session only.
+    public internal(set) var pushBusy = false
+    public internal(set) var pushIssue: PushIssue?
 
     public init() {}
 }
@@ -63,14 +66,27 @@ public struct HostState: Equatable, Sendable {
 @MainActor
 @Observable
 public final class AppModel {
-    public private(set) var hosts: [HostRecord] = []
-    public private(set) var states: [UUID: HostState] = [:]
+    public internal(set) var hosts: [HostRecord] = []
+    public internal(set) var states: [UUID: HostState] = [:]
     /// nil shows every host.
     public var hostFilter: UUID?
 
     public let client: APIClient
     @ObservationIgnored let store: PrivateStore?
     @ObservationIgnored private let now: @Sendable () -> Date
+    /// Set only by the app build that may register with APNs. nil hides
+    /// every notification control (Simulator trial, demo, tests).
+    public internal(set) var pushPlatform: (any PushPlatform)?
+    /// This launch's APNs token. Kept in memory only, never persisted.
+    @ObservationIgnored var apnsToken: String?
+    @ObservationIgnored var tokenFailed = false
+    /// The token each host last verified as enabled during this launch.
+    @ObservationIgnored var confirmedTokens: [UUID: String] = [:]
+    @ObservationIgnored var pushInFlight: Set<UUID> = []
+    @ObservationIgnored var pushRerun: Set<UUID> = []
+    /// The latest explicit choice per host. A permission prompt that returns
+    /// after a newer choice (or a removal) is ignored.
+    @ObservationIgnored var pushChoice: [UUID: UUID] = [:]
 
     public init(client: APIClient = APIClient(), store: PrivateStore?, now: @escaping @Sendable () -> Date = Date.init) {
         self.client = client
@@ -152,6 +168,8 @@ public final class AppModel {
         do { try store?.saveHosts(remaining) } catch { return false }
         hosts = remaining
         states[id] = nil
+        confirmedTokens[id] = nil
+        pushChoice[id] = nil
         if hostFilter == id { hostFilter = nil }
         store?.clearCache(for: id)
         return true
@@ -235,7 +253,7 @@ public final class AppModel {
         }
     }
 
-    private func persistHosts() {
+    func persistHosts() {
         try? store?.saveHosts(hosts)
     }
 
