@@ -33,17 +33,17 @@ As of 2026-12-18
 - Run a signed desktop package at login and keep the homelab running independently
 > The upgrade preserved reports and answers. A homelab decision survived a service restart.
 ### [now] Reach each host from the iPhone
-- Verify individual devices before pairing the tagged hosts and phone.
+> The iPhone synced both tagged hosts. The desktop opened the homelab inbox.
 ### [now] Native notifications
 - Open new decisions, approvals and critical alerts on their own host from a generic banner
-> Each host has its own development key. Simulated taps opened the right item without changing it.
+> The iPhone registered with both hosts. Live delivery checks are in progress.
 
 ## Later
 ### [later] Larkline view of the same STATUS.md
 ### [later] Tickets view in place of the Beads backlog
 
 ## Needs you
-- Allow notifications on the iPhone and choose which connected hosts can send them
+- Confirm the homelab question from the iPhone with the laptop asleep
 
 ## Recently delivered
 - 2026-12-18 Installed the signed companion on iPhone and tested native notification rules with simulated delivery
@@ -54,6 +54,6 @@ As of 2026-12-18
 
 ## Not verified
 - Real session hooks and configured fixers
-- Desktop pairing and independent iPhone access with the laptop asleep
+- Independent iPhone access with the laptop asleep
 - Apple notification delivery and opening a live item on a physical iPhone
 - Archify and status boards on a physical phone, plus Archify generation through Copilot CLI
