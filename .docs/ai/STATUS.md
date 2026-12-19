@@ -47,7 +47,7 @@ As of 2026-12-19
 - Confirm the homelab question from the iPhone with the laptop asleep
 
 ## Recently delivered
-- 2026-12-19 Tested local diagnostics for skipped sends, attempts and Apple responses with a simulated provider
+- 2026-12-19 Upgraded both hosts with private notification diagnostics and verified data and access were preserved
 - 2026-12-18 Tested agent refresh and roadmap history with two saved Archify versions locally
 - 2026-12-18 Installed the signed companion on iPhone and tested native notification rules with simulated delivery
 - 2026-12-18 Set up an independent homelab inbox and verified publishing after restart
