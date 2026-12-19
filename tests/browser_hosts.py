@@ -121,7 +121,9 @@ class Mock:
             parts = [urllib.parse.unquote(p) for p in path.split('?')[0].split('/')[3:]]  # after /api/local/
             if parts == ['network']:
                 if method == 'POST':
-                    if data.get('dismiss'):
+                    if data.get('retry_devices'):
+                        pass
+                    elif data.get('dismiss'):
                         self.net['onboarding'] = False
                     elif data.get('forget'):
                         if self.net['mode'] == 'builtin':
@@ -425,6 +427,43 @@ class HostsBrowserTests(unittest.TestCase):
         self.assertFalse(p.js("!!document.querySelector('.hx-discover')"))
         self.assertTrue(p.js("!document.getElementById('view-inbox').hidden"))
         self.assertFalse(p.js("location.search.includes('v=hosts')"))
+
+    def test_device_retry(self):
+        p = self.start()
+        with self.mock.lock:
+            self.mock.net.update(mode='builtin-devices', share=True, onboarding=False, state='error',
+                                 self_id='lab', tailnet='home.ts.net', phone='mobile', reader='desktop')
+        p.goto(self.url + '/?v=hosts')
+        p.wait("!!document.querySelector('[data-hx-action=apply-net]')")
+        p.click('[data-hx-action=apply-net]')
+        for _ in range(100):
+            if self.posts('/api/local/network'):
+                break
+            time.sleep(.05)
+        body = json.loads(self.posts('/api/local/network')[-1][3])
+        self.assertEqual(body, {'retry_devices': True})
+
+    def test_device_access(self):
+        p = self.start(width=390, height=844)
+        with self.mock.lock:
+            self.mock.net.update(mode='builtin-devices', share=True, onboarding=False,
+                                 local_id='lab', local_tailnet='home.ts.net',
+                                 candidates=[dict(id='mobile', name='phone.home.ts.net', ip='100.64.0.2')])
+        p.goto(self.url + '/?v=hosts')
+        p.wait("!!document.querySelector('[data-hx-device=phone]')")
+        p.click('.hx-conn summary')
+        self.assertFalse(p.js("!!document.querySelector('[data-hx-action=forget]')"))
+        p.js("window.confirm = () => true")
+        p.js("var sel = document.querySelector('[data-hx-device=phone]'); sel.value = 'mobile'; sel.dispatchEvent(new Event('change', {bubbles:true})); true")
+        p.click('[data-hx-action=apply-net]')
+        p.wait("document.querySelector('[data-hx-action=apply-net]').disabled")
+        for _ in range(100):
+            if self.posts('/api/local/network'):
+                break
+            time.sleep(.05)
+        body = json.loads(self.posts('/api/local/network')[-1][3])
+        self.assertEqual(body, dict(mode='builtin-devices', hostname='desk', share=True, self_id='lab',
+                                    tailnet='home.ts.net', phone='mobile', reader='', target=''))
 
     def test_hosts_flow(self):
         p = self.start()

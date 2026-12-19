@@ -8,7 +8,7 @@ work. Use only personal hosts and synthetic items for testing.
 
 ## Set up each host
 
-1. Enable owner-only sharing with built-in or system Tailscale as described
+1. Select the verified phone in device mode or enable owner-only sharing with built-in or system Tailscale as described
    in [Hosts](HOSTS.md). Verify that the phone can load this host's live
    inbox. Local mode and the legacy dashboard listener cannot enroll a phone.
 2. Keep the APNs signing key outside repositories and synced directories.

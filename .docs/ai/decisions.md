@@ -1550,3 +1550,10 @@ decision. Require signing and notarization for both macOS executables and
 check all six release credentials before publishing. Pin GoReleaser to
 v2.20.6 while we rely on its deprecated `brews` support. Revisit when a
 replacement preserves one service, both executables and the CLI alias.
+
+## 2026-12-18 — Trust individual Tailscale devices
+
+Tagged hosts lack the human owner required by owner-only sharing. Keep that
+mode unchanged and offer explicit stable device grants in a separate mode.
+Bind the grants to this node and tailnet. Only the chosen phone may enroll
+for native push. Revisit if multiple phones or shared inbox roles are needed.

@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -34,6 +35,7 @@ type fakeNode struct {
 	selfWho, peerWho *apitype.WhoIsResponse
 	login            bool
 	upErr            error
+	who              map[string]*apitype.WhoIsResponse
 	listen           func(string, string) (net.Listener, error)
 	dial             func(context.Context, string, string) (net.Conn, error)
 }
@@ -66,6 +68,12 @@ func (n *fakeNode) WhoIs(_ context.Context, addr string) (*apitype.WhoIsResponse
 	case peerIP, peerIP + ":1234":
 		return n.peerWho, nil
 	default:
+		if host, _, err := net.SplitHostPort(addr); err == nil {
+			addr = host
+		}
+		if w, ok := n.who[addr]; ok {
+			return w, nil
+		}
 		return nil, errors.New("synthetic lookup error")
 	}
 }
@@ -137,11 +145,11 @@ func TestPrivatePaths(t *testing.T) {
 	}
 }
 
-const validLine = `{"protocol":1,"key":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","state_dir":"/synthetic","hostname":"deck","share":false,"core_socket":"","dial_socket":"/synthetic/dial"}` + "\n"
+const validLine = `{"protocol":2,"key":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","state_dir":"/synthetic","hostname":"deck","share":false,"core_socket":"","dial_socket":"/synthetic/dial"}` + "\n"
 
 func TestProtocolErrors(t *testing.T) {
 	for _, line := range []string{
-		strings.TrimSpace(validLine), strings.Replace(validLine, "1", "2", 1), "{}\n",
+		strings.TrimSpace(validLine), strings.Replace(validLine, `"protocol":2`, `"protocol":1`, 1), "{}\n",
 		strings.Replace(validLine, "deck", "bad host", 1),
 		strings.Replace(validLine, "}", `,"unexpected":"private"}`, 1),
 		strings.Replace(validLine, "}", "} {}", 1),
@@ -180,7 +188,7 @@ func TestParentPipe(t *testing.T) {
 			}
 			dec := json.NewDecoder(events)
 			var first, second event
-			if dec.Decode(&first) != nil || first != (event{State: "starting"}) || dec.Decode(&second) != nil {
+			if dec.Decode(&first) != nil || !reflect.DeepEqual(first, event{State: "starting"}) || dec.Decode(&second) != nil {
 				t.Fatal("bad event stream")
 			}
 			want := event{State: "login", LoginURL: n.st.AuthURL}
@@ -190,7 +198,7 @@ func TestParentPipe(t *testing.T) {
 			case "bad login":
 				want = event{State: "error", Error: "invalid Tailscale login address"}
 			}
-			if second != want {
+			if !reflect.DeepEqual(second, want) {
 				t.Fatal("unsafe or unexpected event")
 			}
 			if mode == "login" {

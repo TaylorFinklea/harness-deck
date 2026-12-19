@@ -136,7 +136,7 @@ func TestHelperAndSystemLifecycle(t *testing.T) {
 	if !strings.Contains(waitFor(t, m, "error").Error, "incompatible") {
 		t.Fatal("accepted wrong protocol")
 	}
-	write(m.helper, `if [ "$1" = "version" ]; then echo 1; exit; fi
+	write(m.helper, `if [ "$1" = "version" ]; then echo 2; exit; fi
 read -r config
 echo '{"state":"ready","url":"https://work.synthetic.ts.net","owner_pin":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}'
 exec /bin/cat
@@ -426,7 +426,7 @@ func TestBuiltinSharingIdentity(t *testing.T) {
 	m.settings.Selection = Selection{Mode: "builtin", Share: true}
 	read := func(pin string) string {
 		line := fmt.Sprintf(`{"state":"ready","url":"https://test.example.ts.net","owner_pin":%q}`, pin)
-		_ = readEvents(strings.NewReader(line), m.active)
+		_ = readEvents(strings.NewReader(line), m.active, m.settings.Selection)
 		_, owner := m.sharing(false)
 		raw, err := json.Marshal(m.status())
 		if err != nil || strings.Contains(string(raw), "owner_pin") || len(pin) == 64 && strings.Contains(string(raw), pin) {

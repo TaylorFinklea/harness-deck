@@ -146,8 +146,11 @@ func (a *activation) request(ctx context.Context, method, origin, path string, b
 }
 
 func (m *Manager) transportLocked() (*activation, error) {
-	if (m.settings.Mode != "builtin" && m.settings.Mode != "system") || m.active.current().State != "ready" {
+	if (!UsesHelper(m.settings.Mode) && m.settings.Mode != "system") || m.active.current().State != "ready" {
 		return nil, errors.New("connect using built-in or system Tailscale first")
+	}
+	if m.settings.Mode == DeviceMode && m.settings.Target == "" {
+		return nil, errors.New("authorize an outbound device before pairing")
 	}
 	return m.active, nil
 }
@@ -223,7 +226,9 @@ func (m *Manager) item(w http.ResponseWriter, r *http.Request) {
 	if id == m.settings.HostID {
 		m.mu.Unlock()
 		r.URL, _ = url.Parse("/api/v1/" + path)
-		m.remote.ServeHTTP(w, r)
+		// A local desktop request is never a notification client, even
+		// when the mode changes while processing this request.
+		m.remote.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), readerOnly{}, true)))
 		return
 	}
 	peer, ok := m.lookup(id)

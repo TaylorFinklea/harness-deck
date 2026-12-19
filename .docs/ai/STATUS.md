@@ -33,7 +33,7 @@ As of 2026-12-18
 - Run a signed desktop package at login and keep the homelab running independently
 > The upgrade preserved reports and answers. A homelab decision survived a service restart.
 ### [now] Reach each host from the iPhone
-- Both hosts are tagged. Deck currently rejects tagged devices during pairing.
+- Verify individual devices before pairing the tagged hosts and phone.
 ### [now] Native notifications
 - Open new decisions, approvals and critical alerts on their own host from a generic banner
 > Each host has its own development key. Simulated taps opened the right item without changing it.
@@ -43,7 +43,6 @@ As of 2026-12-18
 ### [later] Tickets view in place of the Beads backlog
 
 ## Needs you
-- Approve the reviewed plan to allow access from individually verified devices
 - Allow notifications on the iPhone and choose which connected hosts can send them
 
 ## Recently delivered

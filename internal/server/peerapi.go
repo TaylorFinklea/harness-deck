@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/TaylorFinklea/harness-deck/internal/alerts"
+	"github.com/TaylorFinklea/harness-deck/internal/connect"
 )
 
 // peerAPI is mounted only behind the peer listener's authentication and
@@ -18,10 +19,14 @@ import (
 func (s *Server) peerAPI(hostID, name string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/device", func(w http.ResponseWriter, r *http.Request) {
+		if !connect.CanManagePhone(r.Context()) {
+			http.Error(w, "phone required", 403)
+			return
+		}
 		s.peerDevice(w, r, hostID)
 	})
 	mux.HandleFunc("GET /api/v1/inbox", func(w http.ResponseWriter, r *http.Request) {
-		s.peerInbox(w, hostID, name)
+		s.peerInbox(w, hostID, name, connect.CanManagePhone(r.Context()))
 	})
 	for _, method := range []string{"GET", "POST"} {
 		mux.HandleFunc(method+" /api/v1/reports/{project}/{run}", func(w http.ResponseWriter, r *http.Request) {
@@ -44,13 +49,16 @@ func (s *Server) peerAPI(hostID, name string) http.Handler {
 
 // Project only inbox fields. In particular, don't expose scan errors, live
 // telemetry, pane IDs, links, fixer details or request history.
-func (s *Server) peerInbox(w http.ResponseWriter, hostID, name string) {
+func (s *Server) peerInbox(w http.ResponseWriter, hostID, name string, phone bool) {
 	list, err := s.alerts.List(alerts.Filter{})
 	if err != nil {
 		http.Error(w, "inbox unavailable", http.StatusInternalServerError)
 		return
 	}
 	slot, ctx := s.native.snapshot()
+	if !phone {
+		ctx = nil
+	}
 	registered := ctx != nil && slot.Host == hostID && slot.Token != ""
 	var refs []notificationRef
 	var reports, signals []map[string]any

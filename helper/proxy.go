@@ -10,17 +10,29 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"tailscale.com/tailcfg"
 )
 
 var quiet = log.New(io.Discard, "", 0)
 
 // This binding travels only over the private parent pipe. The same device
 // name can be reassigned after removing a node or changing accounts.
+// In device mode it binds the tailnet, this node and the granted phone:
+// SHA-256 of "deck-device/<tailnet>/<self_id>/<phone>". It is empty
+// without a phone grant, so native delivery has nothing to match.
 func (id identity) ownerPin() string {
+	if id.devices {
+		if id.phone == "" {
+			return ""
+		}
+		return fmt.Sprintf("%x", sha256.Sum256([]byte("deck-device/"+id.tailnet+"/"+string(id.node)+"/"+string(id.phone))))
+	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("deck/%d/%s", uint64(id.owner), id.node))))
 }
 
@@ -28,7 +40,7 @@ func privateCore(path string) bool {
 	return private(filepath.Dir(path), os.ModeDir|0700) && private(path, os.ModeSocket|0600)
 }
 
-func serve(ctx context.Context, c config, send emit, s network, id identity) string {
+func serve(ctx context.Context, c config, send emit, s network, id identity, cands []candidate) string {
 	dial, err := net.Listen("unix", c.DialSocket)
 	if err != nil {
 		return "cannot create dial socket"
@@ -57,7 +69,11 @@ func serve(ctx context.Context, c config, send emit, s network, id identity) str
 		defer start(ln, id.inbound(c.CoreSocket, c.Key)).Close()
 	}
 	defer start(dial, id.connect(s, c.Key)).Close()
-	if !send(event{State: "ready", URL: "https://" + id.host, OwnerPin: id.ownerPin()}) {
+	ready := event{State: "ready", URL: "https://" + id.host, OwnerPin: id.ownerPin()}
+	if id.devices {
+		ready.SelfID, ready.Tailnet, ready.Candidates = string(id.node), id.tailnet, cands
+	}
+	if !send(ready) {
 		return "parent pipe unavailable"
 	}
 	select {
@@ -83,7 +99,6 @@ func (id identity) inbound(socket, key string) http.Handler {
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.Out.URL.Scheme, p.Out.URL.Host = "http", "core"
 			p.Out.Host = p.In.Host
-			p.Out.Header.Set("X-Hdeck-IPC", key)
 			// Rewrite already removes Forwarded and the standard X-Forwarded
 			// headers. Drop other client-supplied proxy/identity hints too.
 			for k := range p.Out.Header {
@@ -97,6 +112,18 @@ func (id identity) inbound(socket, key string) http.Handler {
 					p.Out.Header[k] = values
 				}
 			}
+			// Only the helper speaks X-Hdeck-*, whatever the client's casing.
+			// Header.Del would canonicalize k and miss a raw lowercase key.
+			for k := range p.Out.Header {
+				if hdeckHeader(k) {
+					delete(p.Out.Header, k)
+				}
+			}
+			p.Out.Trailer = nil
+			p.Out.Header.Set("X-Hdeck-IPC", key)
+			if phone, _ := p.In.Context().Value(phoneMark{}).(bool); phone {
+				p.Out.Header.Set("X-Hdeck-Phone", "1")
+			}
 		},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -104,18 +131,52 @@ func (id identity) inbound(socket, key string) http.Handler {
 			w.WriteHeader(http.StatusMisdirectedRequest)
 			return
 		}
-		if r.Method == http.MethodConnect || r.Header.Get("Upgrade") != "" {
+		// Browsers never send request trailers; refuse rather than filter them.
+		if r.Method == http.MethodConnect || r.Header.Get("Upgrade") != "" || r.Trailer != nil || r.Header["Trailer"] != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		if !id.owns(ctx, id.addr, id.node) || !id.owns(ctx, r.RemoteAddr, "") {
+		phone, ok := false, false
+		if id.devices {
+			phone, ok = id.admitDevice(ctx, r.RemoteAddr)
+		} else {
+			ok = id.owns(ctx, id.addr, id.node) && id.owns(ctx, r.RemoteAddr, "")
+		}
+		if !ok {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
+		if phone {
+			r = r.WithContext(context.WithValue(r.Context(), phoneMark{}, true))
+		}
 		proxy.ServeHTTP(w, r)
 	})
+}
+
+type phoneMark struct{}
+
+func hdeckHeader(k string) bool {
+	return len(k) >= 8 && strings.EqualFold(k[:8], "X-Hdeck-")
+}
+
+// Live check for HEAD /owner: in device mode, this node plus the phone grant.
+func (id identity) ownerLive(ctx context.Context) bool {
+	if !id.devices {
+		return id.owns(ctx, id.addr, id.node)
+	}
+	st, ok := id.liveSelf(ctx)
+	return ok && id.grantLive(ctx, st, id.phone, netip.Addr{})
+}
+
+// Live check for HEAD /self: this node is still the one verified at start.
+func (id identity) selfLive(ctx context.Context) bool {
+	if !id.devices {
+		return id.owns(ctx, id.addr, id.node)
+	}
+	_, ok := id.liveSelf(ctx)
+	return ok
 }
 
 func (id identity) connect(s network, key string) http.Handler {
@@ -125,10 +186,26 @@ func (id identity) connect(s network, key string) http.Handler {
 			return
 		}
 		// Only the core can ask this over the authenticated Unix socket.
-		if key != "" && r.Method == http.MethodHead && r.RequestURI == "/owner" {
+		if key != "" && r.Method == http.MethodHead && id.devices && strings.HasPrefix(r.RequestURI, "/candidate/") {
+			candidate := strings.TrimPrefix(r.RequestURI, "/candidate/")
 			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 			defer cancel()
-			if !id.owns(ctx, id.addr, id.node) {
+			st, ok := id.liveSelf(ctx)
+			if !ok || !stableID(candidate) || !id.grantLive(ctx, st, tailcfg.StableNodeID(candidate), netip.Addr{}) {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if key != "" && r.Method == http.MethodHead && (r.RequestURI == "/owner" || r.RequestURI == "/self") {
+			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+			defer cancel()
+			live := id.selfLive
+			if r.RequestURI == "/owner" {
+				live = id.ownerLive
+			}
+			if !live(ctx) {
 				w.WriteHeader(http.StatusForbidden)
 				return
 			}
@@ -143,7 +220,12 @@ func (id identity) connect(s network, key string) http.Handler {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
-		addr := id.peerAddress(ctx, host, port)
+		addr := ""
+		if id.devices {
+			addr = id.targetAddress(ctx, host, port)
+		} else {
+			addr = id.peerAddress(ctx, host, port)
+		}
 		if addr == "" {
 			w.WriteHeader(http.StatusForbidden)
 			return

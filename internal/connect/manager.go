@@ -31,6 +31,7 @@ type Peer struct {
 }
 
 type Selection struct {
+	Grants
 	Mode     string `json:"mode"`
 	Share    bool   `json:"share"`
 	Hostname string `json:"hostname"`
@@ -38,6 +39,7 @@ type Selection struct {
 
 type settings struct {
 	// Stored separately from client-supplied Selection. Never trust a pin supplied by the browser.
+	Generation  string `json:"phone_generation,omitempty"`
 	SystemOwner string `json:"system_owner,omitempty"`
 	Selection
 	HostID     string `json:"host_id"`
@@ -46,11 +48,14 @@ type settings struct {
 }
 
 type progress struct {
-	ownerPin string // built-in only, never serialized by the console
-	State    string `json:"state"`
-	URL      string `json:"url"`
-	LoginURL string `json:"login_url"`
-	Error    string `json:"error"`
+	LocalID      string      `json:"local_id,omitempty"`
+	LocalTailnet string      `json:"local_tailnet,omitempty"`
+	Candidates   []Candidate `json:"candidates,omitempty"`
+	ownerPin     string      // built-in only, never serialized by the console
+	State        string      `json:"state"`
+	URL          string      `json:"url"`
+	LoginURL     string      `json:"login_url"`
+	Error        string      `json:"error"`
 }
 
 type Status struct {
@@ -116,12 +121,15 @@ func defaultLabel(name string) string {
 }
 
 func (m *Manager) validate(s Selection) error {
+	if err := s.validateDevices(); err != nil {
+		return err
+	}
 	switch s.Mode {
 	case "local":
 		if s.Share {
 			return errors.New("local mode cannot share")
 		}
-	case "builtin":
+	case "builtin", DeviceMode:
 		if !labelRE.MatchString(s.Hostname) {
 			return errors.New("choose a DNS label for this host")
 		}
@@ -194,8 +202,14 @@ func openManager(cfg config.Config, dir string) (*Manager, error) {
 
 func (m *Manager) status() Status {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	return Status{settings: m.settings, progress: m.active.current(), Name: m.name, Helper: m.helper != "", CustomAvailable: customConfig(m.cfg)}
+	a := m.active
+	st := Status{settings: m.settings, progress: a.current(), Name: m.name, Helper: m.helper != "", CustomAvailable: customConfig(m.cfg)}
+	m.mu.Unlock()
+	st.Generation = ""
+	if st.Mode == DeviceMode && st.State == "ready" && !a.helperCurrent("self") {
+		st.progress = progress{State: "error", Error: "cannot verify this device and tailnet, reconnect and verify grants"}
+	}
+	return st
 }
 
 func (m *Manager) stop() {
@@ -216,7 +230,7 @@ func (m *Manager) activate() {
 		var err error
 		if err = m.validate(sel); err == nil {
 			switch sel.Mode {
-			case "builtin":
+			case "builtin", DeviceMode:
 				err = m.builtin(a, sel)
 			case "system":
 				err = m.system(a, sel, owner)
@@ -242,13 +256,13 @@ func (m *Manager) change(s Selection, dismiss, forget bool) error {
 		return m.save(next)
 	}
 	if forget {
-		if next.Mode == "builtin" {
+		if UsesHelper(next.Mode) {
 			return errors.New("disable built-in Tailscale before forgetting its identity")
 		}
 		// This directory belongs exclusively to our embedded node.
 		return os.RemoveAll(filepath.Join(m.dir, "tsnet"))
 	}
-	if s.Hostname == "" || s.Mode != "builtin" {
+	if s.Hostname == "" || !UsesHelper(s.Mode) {
 		s.Hostname = next.Hostname
 	}
 	if s.Mode == "custom" {
@@ -257,8 +271,11 @@ func (m *Manager) change(s Selection, dismiss, forget bool) error {
 	if err := m.validate(s); err != nil {
 		return err
 	}
-	if s.Mode == "builtin" && m.helper == "" {
+	if UsesHelper(s.Mode) && m.helper == "" {
 		return errors.New("helper missing: install the full Harness Deck package")
+	}
+	if err := m.prepareDevices(&next, s); err != nil {
+		return err
 	}
 	next.SystemOwner = ""
 	if s.Mode == "system" && s.Share {
@@ -327,7 +344,7 @@ type Sharing func(verify bool) (context.Context, string)
 
 func (m *Manager) sharing(verify bool) (context.Context, string) {
 	m.mu.Lock()
-	a, sel, owner := m.active, m.settings.Selection, m.settings.SystemOwner
+	a, sel, owner, gen := m.active, m.settings.Selection, m.settings.SystemOwner, m.settings.Generation
 	m.mu.Unlock()
 	if a == nil || !sel.Share || a.ctx.Err() != nil {
 		return nil, ""
@@ -344,16 +361,18 @@ func (m *Manager) sharing(verify bool) (context.Context, string) {
 		if verify && (a.verifyOwner == nil || !a.verifyOwner()) {
 			return nil, ""
 		}
-	case "builtin":
-		// Older helpers can still serve the inbox, but cannot enroll a phone.
+	case "builtin", DeviceMode:
+		if sel.Mode == DeviceMode && (sel.Phone == "" || !hostIDRE.MatchString(gen)) {
+			return nil, ""
+		}
 		owner = p.ownerPin
-		if owner == "" || (verify && !a.helperOwnerCurrent()) {
+		if owner == "" || (verify && !a.helperCurrent("owner")) {
 			return nil, ""
 		}
 	default:
 		return nil, ""
 	}
-	return a.ctx, fmt.Sprintf("%x", sha256.Sum256([]byte(sel.Mode+"|"+owner+"|"+p.URL)))
+	return a.ctx, fmt.Sprintf("%x", sha256.Sum256([]byte(sel.Mode+"|"+owner+"|"+p.URL+gen)))
 }
 
 func Serve(cfg config.Config, legacy http.Handler, api func(string, string) http.Handler) error {

@@ -37,6 +37,8 @@ func helperPath() string {
 }
 
 type launch struct {
+	Grants
+	Devices    bool   `json:"devices,omitempty"`
 	Key        string `json:"key"`
 	Protocol   int    `json:"protocol"`
 	StateDir   string `json:"state_dir"`
@@ -60,7 +62,7 @@ func (m *Manager) builtin(a *activation, s Selection) error {
 	ctx, cancel := context.WithTimeout(a.ctx, 5*time.Second)
 	ver, err := helperCommand(ctx, m.helper, "version").Output()
 	cancel()
-	if err != nil || strings.TrimSpace(string(ver)) != "1" {
+	if err != nil || strings.TrimSpace(string(ver)) != "2" {
 		return errors.New("incompatible Tailscale helper, reinstall both binaries together")
 	}
 	// Short paths also fit Darwin's sockaddr_un. Only the launching user can
@@ -76,7 +78,7 @@ func (m *Manager) builtin(a *activation, s Selection) error {
 	}
 	var nonce [32]byte
 	rand.Read(nonce[:])
-	c := launch{Key: hex.EncodeToString(nonce[:]), Protocol: 1, StateDir: state, Hostname: s.Hostname, Share: s.Share, CoreSocket: filepath.Join(dir, "core.sock"), DialSocket: filepath.Join(dir, "dial.sock")}
+	c := launch{Key: hex.EncodeToString(nonce[:]), Protocol: 2, Devices: s.Mode == DeviceMode, Grants: s.Grants, StateDir: state, Hostname: s.Hostname, Share: s.Share, CoreSocket: filepath.Join(dir, "core.sock"), DialSocket: filepath.Join(dir, "dial.sock")}
 	if s.Share {
 		ln, err := net.Listen("unix", c.CoreSocket)
 		if err != nil {
@@ -86,7 +88,11 @@ func (m *Manager) builtin(a *activation, s Selection) error {
 		if err = os.Chmod(c.CoreSocket, 0600); err != nil {
 			return err
 		}
-		srv := newServer(authenticatedIPC(c.Key, m.remote))
+		remote := m.remote
+		if c.Devices {
+			remote = deviceIPC(a, s, remote)
+		}
+		srv := newServer(authenticatedIPC(c.Key, remote))
 		defer srv.Close()
 		go srv.Serve(ln)
 	}
@@ -119,7 +125,7 @@ func (m *Manager) builtin(a *activation, s Selection) error {
 	if err = json.NewEncoder(stdin).Encode(c); err != nil {
 		return errors.New("helper handshake failed")
 	}
-	return readEvents(stdout, a)
+	return readEvents(stdout, a, s)
 }
 
 func authenticatedIPC(key string, next http.Handler) http.Handler {
@@ -133,7 +139,7 @@ func authenticatedIPC(key string, next http.Handler) http.Handler {
 	})
 }
 
-func (a *activation) helperOwnerCurrent() bool {
+func (a *activation) helperCurrent(path string) bool {
 	a.mu.Lock()
 	socket, key := a.dialSocket, a.key
 	a.mu.Unlock()
@@ -148,7 +154,7 @@ func (a *activation) helperOwnerCurrent() bool {
 			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 		},
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, "http://helper/owner", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, "http://helper/"+path, nil)
 	if err != nil {
 		return false
 	}
@@ -161,12 +167,14 @@ func (a *activation) helperOwnerCurrent() bool {
 	return res.StatusCode == http.StatusNoContent
 }
 
-func readEvents(r io.Reader, a *activation) error {
+func readEvents(r io.Reader, a *activation, s Selection) error {
 	scan := bufio.NewScanner(r)
 	for scan.Scan() {
 		var p struct {
 			progress
 			OwnerPin string `json:"owner_pin"`
+			SelfID   string `json:"self_id"`
+			Tailnet  string `json:"tailnet"`
 		}
 		if json.Unmarshal(scan.Bytes(), &p) != nil {
 			break
@@ -181,7 +189,12 @@ func readEvents(r io.Reader, a *activation) error {
 			if pin, err := hex.DecodeString(p.OwnerPin); err != nil || len(pin) != 32 {
 				p.OwnerPin = ""
 			}
-			a.update(progress{State: "ready", URL: p.URL, ownerPin: p.OwnerPin})
+			if s.Mode == DeviceMode {
+				if !stableID.MatchString(p.SelfID) || !strings.HasSuffix(p.Tailnet, ".ts.net") || (s.SelfID != "" && (s.SelfID != p.SelfID || s.Tailnet != p.Tailnet)) {
+					return errors.New("Tailscale device or tailnet changed")
+				}
+			}
+			a.update(progress{State: "ready", URL: p.URL, ownerPin: p.OwnerPin, LocalID: p.SelfID, LocalTailnet: p.Tailnet, Candidates: p.Candidates})
 		case "login":
 			u, err := url.Parse(p.LoginURL)
 			if err != nil || u.Scheme != "https" || u.User != nil || (u.Host != "login.tailscale.com" && u.Host != "controlplane.tailscale.com") {

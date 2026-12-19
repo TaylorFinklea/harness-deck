@@ -123,4 +123,4 @@ brews:
     test: |
       system "#{bin}/harness-deck", "version"
       system "#{bin}/hdeck", "version"
-      assert_equal "1", shell_output("#{bin}/harness-deck-tsnet version").strip
+      assert_equal "2", shell_output("#{bin}/harness-deck-tsnet version").strip

@@ -22,7 +22,9 @@ window.HDHosts = (function () {
 
   var el = window.HDDom.el;
 
+  function usesHelper(mode) { return mode === 'builtin' || mode === 'builtin-devices'; }
   var MODES = {
+    'builtin-devices': { label: 'Selected Tailscale devices', hint: 'For tagged or personal devices. Start with no access, then verify each device ID.' },
     local: { label: 'This computer only', hint: 'Other hosts are disconnected. Your existing notification settings stay in place.' },
     builtin: { label: 'Built-in Tailscale', hint: 'Harness Deck joins your tailnet as its own device. Sign in once to connect.' },
     system: { label: 'This computer’s Tailscale', hint: 'Uses the Tailscale already running on this computer. Nothing new to install.' },
@@ -150,6 +152,8 @@ window.HDHosts = (function () {
       mode: mode,
       share: !!d.share,
       hostname: str(d.hostname),
+      localID: str(d.local_id), tailnet: str(d.local_tailnet),
+      candidates: list(d.candidates), phone: str(d.phone), reader: str(d.reader), target: str(d.target),
       state: str(d.state) || 'ready',
       url: str(d.url),
       login_url: str(d.login_url),
@@ -164,7 +168,7 @@ window.HDHosts = (function () {
     };
   }
 
-  function remoteEnabled() { return !!net && (net.mode === 'system' || net.mode === 'builtin'); }
+  function remoteEnabled() { return !!net && (net.mode === 'system' || usesHelper(net.mode)); }
 
   // hostList: this computer first, then each connected peer (none in local mode).
   function hostList() {
@@ -182,7 +186,10 @@ window.HDHosts = (function () {
   function setNet(d) {
     var prevState = net ? net.state : '';
     var prevHosts = hostList().map(function (h) { return h.id; }).join(',');
-    net = normalizeNet(d);
+    var updated = normalizeNet(d);
+    if (net && netDraft && net.mode === 'builtin-devices' &&
+        (net.localID !== updated.localID || net.tailnet !== updated.tailnet)) netDraft = null;
+    net = updated;
     netError = '';
     var ids = hostList().map(function (h) { return h.id; });
     // Forget hosts that are no longer connected, including their drafts.
@@ -463,22 +470,41 @@ window.HDHosts = (function () {
   // ---------- network writes ----------
 
   function currentDraft() {
-    return netDraft || { mode: net.mode, share: net.share, hostname: net.hostname };
+    return netDraft || { mode: net.mode, share: net.share, hostname: net.hostname, phone: net.phone, reader: net.reader, target: net.target };
+  }
+
+  function networkChanged(dr) {
+    return dr.mode !== net.mode || !!dr.share !== net.share ||
+      (usesHelper(dr.mode) && dr.hostname.trim() !== net.hostname) ||
+      (dr.mode === 'builtin-devices' && (dr.phone !== net.phone || dr.reader !== net.reader || dr.target !== net.target));
   }
 
   function applyNetwork() {
     if (!net || netBusy) return;
     var dr = currentDraft();
     var body = { mode: dr.mode, share: dr.mode === 'local' ? false : !!dr.share, hostname: dr.hostname.trim().toLowerCase() };
-    if (body.mode === 'builtin' && !DNS_LABEL.test(body.hostname)) {
+    if (usesHelper(body.mode) && !DNS_LABEL.test(body.hostname)) {
       netNotice = { text: 'device name: lowercase letters, digits and hyphens, up to 63 characters, not starting or ending with a hyphen.', level: 'warn' };
       paint(); focusControl('hx-hostname'); return;
     }
-    if (body.mode !== 'builtin') body.hostname = net.hostname;
+    if (!usesHelper(body.mode)) body.hostname = net.hostname;
     if (body.mode === 'local' && net.mode !== 'local' &&
       !window.confirm('Switch to this computer only? Other hosts will no longer appear here, and this computer stops sharing its inbox.')) return;
     if (body.mode === 'custom' && !window.confirm('Restore the full dashboard on the configured network? Devices allowed by config.json can use all dashboard features.')) return;
-    if (body.mode !== 'custom' && body.share && (net.state === 'error' || !(net.share && net.mode === body.mode)) &&
+    if (body.mode === 'builtin-devices') {
+      if (net.mode === body.mode && (net.state === 'error' || net.state === 'ready') && !networkChanged(dr)) {
+        netPost({ retry_devices: true }, 'reconnecting saved devices.');
+        return;
+      }
+      if (net.mode === body.mode && net.state === 'ready' && (dr.target || (dr.share && (dr.phone || dr.reader)))) {
+        body.self_id = net.localID;
+        body.tailnet = net.tailnet;
+        body.phone = dr.share ? dr.phone : '';
+        body.reader = dr.share ? dr.reader : '';
+        body.target = dr.target;
+      }
+      if (!window.confirm('Replace device access? Verify these IDs independently. Incoming devices can read and answer items. Only the phone can register for push. HTTPS can publish this host name.\nPhone: ' + (body.phone || 'none') + '\nDesktop: ' + (body.reader || 'none') + '\nOutbound: ' + (body.target || 'none'))) return;
+    } else if (body.mode !== 'custom' && body.share && (net.state === 'error' || !(net.share && net.mode === body.mode)) &&
       !window.confirm('Share this computer’s inbox? Other personal devices signed in as you can read and answer reports and alerts. HTTPS certificates can make this device name public.')) return;
     netPost(body, 'saved.');
   }
@@ -602,6 +628,7 @@ window.HDHosts = (function () {
       E('div', { class: 'hx-choices' }, [
         choice('local', 'Keep this computer only', MODES.local.hint),
         choice('builtin', 'Built-in private network', MODES.builtin.hint),
+        choice('builtin-devices', 'Selected devices', MODES['builtin-devices'].hint),
         choice('system', 'Use my Tailscale', MODES.system.hint)
       ]),
       E('div', { class: 'hx-row-actions' }, [
@@ -834,7 +861,7 @@ window.HDHosts = (function () {
   function connectionPanel() {
     var dr = currentDraft();
     var open = connOpen != null ? connOpen : (net.onboarding || (net.mode !== 'local' && net.state !== 'ready') || !!netDraft);
-    var modes = ['local', 'builtin', 'system'];
+    var modes = ['local', 'builtin', 'builtin-devices', 'system'];
     if (net.custom_available || net.mode === 'custom') modes.push('custom');
     var opts = modes.map(function (m) {
       var r = E('input', { type: 'radio', name: 'hx-mode', value: m, data: { hxNet: 'mode', focus: 'hx-mode-' + m } });
@@ -847,26 +874,51 @@ window.HDHosts = (function () {
       ]);
     });
     var form = [E('fieldset', { class: 'hx-modes', disabled: netBusy ? 'disabled' : null }, [E('legend', { class: 'sr-only', text: 'How this computer connects' })].concat(opts))];
-    if (dr.mode === 'builtin') {
+    if (usesHelper(dr.mode)) {
       var hn = E('input', { type: 'text', class: 'al-input hx-hostname-input', id: 'hx-hostname', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false',
         maxlength: '63', placeholder: 'e.g. studio', data: { hxNet: 'hostname', focus: 'hx-hostname' } });
       hn.value = dr.hostname;
       form.push(E('label', { class: 'hx-field wide', for: 'hx-hostname' }, [E('span', { text: 'device name on the private network' }), hn]));
       if (!net.helper) form.push(E('div', { class: 'hx-muted', text: 'install the full Harness Deck package to use built-in Tailscale. You can also use this computer’s Tailscale.' }));
     }
-    if (dr.mode === 'system' || dr.mode === 'builtin') {
+    if (dr.mode === 'system' || usesHelper(dr.mode)) {
       var sh = E('input', { type: 'checkbox', id: 'hx-share', data: { hxNet: 'share', focus: 'hx-share' } });
       sh.checked = !!dr.share;
       form.push(E('label', { class: 'hx-check', for: 'hx-share' }, [sh, ' share this computer’s inbox with my other hosts']));
       form.push(E('div', { class: 'hx-muted', text: dr.share ? 'your other hosts can read this inbox and answer its questions and alerts. they can’t run commands or delete anything.' : 'other hosts can’t see this computer. you can still see theirs.' }));
     }
-    var dirty = !!netDraft && (dr.mode !== net.mode || !!dr.share !== net.share || (dr.mode === 'builtin' && dr.hostname.trim() !== net.hostname));
+    if (dr.mode === 'builtin-devices') {
+      if (net.mode === dr.mode && net.state === 'ready') {
+        form.push(E('p', { class: 'hx-muted', text: 'Verify this host ID on its own console: ' + net.localID + ' · ' + net.tailnet }));
+        if (net.candidates.length >= 50) form.push(E('p', { class: 'hx-muted', text: 'Showing the first 50 devices. Use hdeck network set builtin-devices with a verified ID for other devices.' }));
+        function deviceChoice(key, label) {
+          var select = E('select', { class: 'al-input', data: { hxDevice: key, focus: 'hx-' + key } }, [E('option', { value: '', text: 'None' })]);
+          net.candidates.forEach(function (d) {
+            select.appendChild(E('option', { value: d.id, text: d.name + ' · ' + d.ip + ' · ' + d.id }));
+          });
+          if (dr[key] && !net.candidates.some(function (d) { return d.id === dr[key]; })) {
+            select.appendChild(E('option', { value: dr[key], text: 'Unavailable · ' + dr[key] }));
+          }
+          select.value = dr[key] || '';
+          form.push(E('label', { class: 'hx-field wide' }, [E('span', { text: label }), select]));
+        }
+        if (dr.share) {
+          deviceChoice('phone', 'iPhone · inbox and notifications');
+          deviceChoice('reader', 'Incoming desktop · read and answer');
+        }
+        deviceChoice('target', 'Outgoing connection · host to add');
+      } else form.push(E('p', { class: 'hx-muted', text: 'Apply to start without grants, then verify each device here.' }));
+    }
+    var dirty = !!netDraft && networkChanged(dr);
     form.push(E('div', { class: 'hx-row-actions' }, [
-      E('button', { type: 'button', class: 'al-send-btn', disabled: ((!dirty && net.state !== 'error') || netBusy || (dr.mode === 'builtin' && !net.helper)) ? 'disabled' : null, data: { hxAction: 'apply-net', focus: 'hx-apply' } }, [!dirty && net.state === 'error' ? 'retry' : 'apply']),
+      E('button', { type: 'button', class: 'al-send-btn', disabled: ((!dirty && net.state !== 'error') || netBusy || (usesHelper(dr.mode) && !net.helper)) ? 'disabled' : null, data: { hxAction: 'apply-net', focus: 'hx-apply' } }, [!dirty && net.state === 'error' ? 'retry' : 'apply']),
       dirty ? E('button', { type: 'button', class: 'al-btn', data: { hxAction: 'reset-net', focus: 'hx-reset' } }, ['cancel']) : null
     ]));
+    if (net.mode === 'builtin-devices' && net.state === 'ready' && !dirty) {
+      form.push(E('button', { type: 'button', class: 'al-btn', disabled: netBusy ? 'disabled' : null, data: { hxAction: 'refresh-devices', focus: 'hx-refresh-devices' } }, ['reconnect and refresh devices']));
+    }
     form.push(noticeNode(netNotice));
-    if (net.mode !== 'builtin') {
+    if (!usesHelper(net.mode)) {
       form.push(E('div', { class: 'hx-forget' }, [
         E('button', { type: 'button', class: 'al-btn hx-small hx-danger', disabled: netBusy ? 'disabled' : null, data: { hxAction: 'forget', focus: 'hx-forget' } }, ['forget built-in network identity…']),
         E('span', { class: 'hx-muted', text: ' removes the device identity the built-in network created. you’d sign in again to reuse it.' })
@@ -1015,6 +1067,7 @@ window.HDHosts = (function () {
         paint(); break;
       case 'refresh': loadNetwork(); refreshInboxes(); break;
       case 'reload-net': netError = ''; loadNetwork(); break;
+      case 'refresh-devices': if (!networkChanged(currentDraft())) applyNetwork(); break;
       case 'apply-net': applyNetwork(); break;
       case 'reset-net': netDraft = null; netNotice = null; paint(); break;
       case 'choose':
@@ -1023,7 +1076,7 @@ window.HDHosts = (function () {
         netDraft = { mode: mode, share: false, hostname: net.hostname || '' };
         connOpen = true; netNotice = null;
         paint();
-        focusControl(mode === 'builtin' ? 'hx-hostname' : 'hx-apply');
+        focusControl(usesHelper(mode) ? 'hx-hostname' : 'hx-apply');
         var c = document.querySelector('#view-hosts .hx-conn');
         if (c && c.scrollIntoView) c.scrollIntoView({ block: 'nearest' });
         break;
@@ -1059,8 +1112,10 @@ window.HDHosts = (function () {
     var btn = document.querySelector('#view-hosts [data-hx-action="apply-net"]');
     if (!btn || !net) return;
     var dr = currentDraft();
-    var dirty = dr.mode !== net.mode || !!dr.share !== net.share || (dr.mode === 'builtin' && dr.hostname.trim() !== net.hostname);
-    btn.disabled = (!dirty && net.state !== 'error') || netBusy || (dr.mode === 'builtin' && !net.helper);
+    var dirty = networkChanged(dr);
+    var refresh = document.querySelector('#view-hosts [data-hx-action="refresh-devices"]');
+    if (refresh) refresh.disabled = dirty || netBusy;
+    btn.disabled = (!dirty && net.state !== 'error') || netBusy || (usesHelper(dr.mode) && !net.helper);
   }
 
   document.addEventListener('change', function (e) {
@@ -1072,6 +1127,9 @@ window.HDHosts = (function () {
       dr.values = dr.values.filter(function (v) { return v !== t.value; });
       if (t.checked) dr.values.push(t.value);
       return;
+    }
+    if (t.dataset.hxDevice && ['phone', 'reader', 'target'].indexOf(t.dataset.hxDevice) >= 0) {
+      netDraft = currentDraft(); netDraft[t.dataset.hxDevice] = t.value; syncApply(); return;
     }
     if (t.dataset.hxNet === 'mode') { netDraft = currentDraft(); netDraft.mode = t.value; netDraft.share = t.value === net.mode && net.share; netNotice = null; captureFocus(); paint(); return; }
     if (t.dataset.hxNet === 'share') { netDraft = currentDraft(); netDraft.share = t.checked; captureFocus(); paint(); return; }

@@ -28,13 +28,19 @@ func (m *Manager) network(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "POST" {
 		var req struct {
 			Selection
+			Retry   bool `json:"retry_devices"`
 			Dismiss bool `json:"dismiss"`
 			Forget  bool `json:"forget"`
 		}
 		if !decode(w, r, &req) {
 			return
 		}
-		if err := m.change(req.Selection, req.Dismiss, req.Forget); err != nil {
+		if req.Retry {
+			if req.Dismiss || req.Forget || req.Selection != (Selection{}) || !m.retryDevices() {
+				http.Error(w, "device settings changed, refresh first", http.StatusConflict)
+				return
+			}
+		} else if err := m.change(req.Selection, req.Dismiss, req.Forget); err != nil {
 			http.Error(w, err.Error(), 400)
 			return
 		}

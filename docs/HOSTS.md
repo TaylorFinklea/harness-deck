@@ -30,12 +30,58 @@ device. Actions require a live detail and a matching host and revision. No
 background queue replays a tap. If confirmation is lost, refresh and check
 the item before acting again.
 
+## Tagged hosts and individual devices
+
+Choose **Selected Tailscale devices** on each host. Apply once with no
+grants. The helper joins your existing tailnet and lists candidates locally.
+No peer can use the inbox yet. Keep your existing tags and network policy.
+Both the network policy and Deck must allow each connection.
+
+Compare each host's stable ID on its own console. For a phone, match the
+name and current Tailscale address in its app with the candidate, then
+verify the ID. Stop on any ambiguity. Only IDs grant access. A reused name,
+address or tag does not transfer a grant.
+
+| On this host | iPhone | Incoming desktop | Outgoing host |
+| --- | --- | --- | --- |
+| Laptop | Verified phone | None | Homelab |
+| Homelab | Verified phone | Laptop | None |
+
+Enable sharing on both, apply the selections, then add the homelab URL on
+the laptop. Add each URL separately on the phone. Both incoming devices
+can read and answer. Only the selected phone can register for notifications.
+
+For headless setup, run `hdeck network set builtin-devices`, then
+`hdeck network status`. Verify `local_id`, `local_tailnet` and the candidate
+IDs. The list shows up to 50 devices. For a device outside the list, use
+its independently verified stable ID with the CLI. The helper checks it
+against the live map. Replace placeholders in the examples below. Each
+set replaces all grants. Repeat the exact command to retry without
+invalidating the phone registration.
+
+```sh
+# Laptop
+hdeck network set builtin-devices --self LAPTOP --tailnet SUFFIX --share --phone PHONE --target LAB
+# Homelab
+hdeck network set builtin-devices --self LAB --tailnet SUFFIX --share --phone PHONE --reader LAPTOP
+```
+
+Remove a selection and apply to revoke it. Use **reconnect and refresh devices**
+to update the list without clearing grants. Leaving this mode clears its grants. Verify
+replacements explicitly. Before switching from owner-only sharing or changing phones, disable push on the old
+phone or follow the [slot reset procedure](NATIVE-PUSH.md). Turning off
+sharing, clearing grants, removing the phone or leaving
+this mode invalidates its push registration. Even the same phone needs
+fresh enrollment. If you did not disable push before revocation, reset the
+old slot on the host first. A retry with unchanged settings keeps grants.
+
 ## Modes and permissions
 
 | Connection | What runs | What others can reach |
 | --- | --- | --- |
 | This computer only | Local dashboard, the default | No peer or custom listener |
 | Built-in Tailscale | The bundled helper joins as a separate device | When shared, the inbox API on HTTPS port 443 |
+| Selected Tailscale devices | The same bundled helper with individual device grants | Only the selected phone and incoming desktop can use the shared inbox on port 443 |
 | This computer’s Tailscale | Existing Tailscale installation and CLI | When shared, the inbox API on the machine’s tailnet IPv4 address, HTTPS port 7420 |
 | Existing configuration | The listener defined by your bind, TLS and public URL settings | The full web dashboard under your existing network rules |
 
@@ -48,7 +94,7 @@ before selecting **retry**. System mode needs permission to run `tailscale statu
 cannot use owner-only sharing. If the network is unavailable, the local
 dashboard stays open. Select **retry** or switch to local.
 
-**Sharing grants all reachable, untagged devices owned by the same Tailscale
+**Owner-only sharing grants all reachable, untagged devices owned by the same Tailscale
 user access to this host’s inbox.** The list of added hosts controls where
 the client connects. Removing a host clears that client’s association.
 Turn sharing off at the source to stop serving. Other hosts cannot fetch
@@ -104,7 +150,7 @@ from that listener removes access at its old address. Existing notification
 destinations and configured public URLs are preserved. Review those settings
 separately if you want to stop notifications. The native companion refreshes
 directly. Its optional development notifications use each host's own Apple
-push credentials and work with owner-only sharing.
+push credentials and work with owner-only sharing or the selected phone.
 
 ### Opening a notification
 

@@ -28,6 +28,9 @@ func localConsole(cfg config.Config) string {
 const networkUsage = `hdeck network status
 hdeck network set local
 hdeck network set builtin [--hostname NAME] [--share]
+hdeck network set builtin-devices [--hostname NAME] [--share] [--self ID --tailnet SUFFIX] [--phone ID] [--reader ID] [--target ID]
+  Start without grants to inspect local_id, local_tailnet and candidates.
+  Each set replaces all grants. Verify stable IDs independently first.
 hdeck network set system [--share]
 hdeck network set custom
 hdeck network add https://HOST.TAILNET.ts.net[:7420]
@@ -87,11 +90,17 @@ func cmdNetwork(args []string) {
 		flags := flag.NewFlagSet("network set", flag.ExitOnError)
 		share := flags.Bool("share", false, "enable incoming owner connections")
 		name := flags.String("hostname", "", "built-in node name")
+		var g connect.Grants
+		flags.StringVar(&g.SelfID, "self", "", "verified local node ID")
+		flags.StringVar(&g.Tailnet, "tailnet", "", "verified tailnet suffix")
+		flags.StringVar(&g.Phone, "phone", "", "incoming phone with push")
+		flags.StringVar(&g.Reader, "reader", "", "incoming desktop")
+		flags.StringVar(&g.Target, "target", "", "outbound Deck host")
 		flags.Parse(args[2:])
 		if flags.NArg() != 0 {
 			fatal("network", errors.New(networkUsage))
 		}
-		body = connect.Selection{Mode: args[1], Share: *share, Hostname: *name}
+		body = connect.Selection{Grants: g, Mode: args[1], Share: *share, Hostname: *name}
 	case len(args) == 2 && args[0] == "add":
 		path = "peers"
 		body = map[string]string{"url": args[1]}
@@ -115,7 +124,7 @@ func cmdNetwork(args []string) {
 	// loopback console over SSH when using a machine without a browser.
 	s.LoginURL = ""
 	json.NewEncoder(os.Stdout).Encode(s)
-	if s.State == "login" || s.State == "starting" && s.Mode == "builtin" {
+	if s.State == "login" || s.State == "starting" && connect.UsesHelper(s.Mode) {
 		fmt.Fprintf(os.Stderr, "To finish sign-in, open Hosts at %s (on a headless host forward that same port over SSH).\n", connect.ConsoleURL())
 	}
 	if s.State == "error" {
@@ -138,7 +147,7 @@ func activeNetwork(cfg config.Config) (config.Config, checkResult, bool) {
 		result.Status = statusWarn
 		result.Fix = "open Hosts to finish connecting"
 	}
-	if !s.Helper && s.Mode != "builtin" {
+	if !s.Helper && !connect.UsesHelper(s.Mode) {
 		result.Detail += " · core only (install full package for built-in Tailscale)"
 	}
 	if s.Mode != "custom" {

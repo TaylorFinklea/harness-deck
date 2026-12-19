@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -222,7 +223,7 @@ func TestServe(t *testing.T) {
 			go func() { done <- run(ctx, cfg, func(e event) bool { ready <- e; return true }, n, n) }()
 			select {
 			case e := <-ready:
-				if e != (event{State: "ready", URL: "https://" + selfHost, OwnerPin: fake().verified(t).ownerPin()}) || listened != cfg.Share {
+				if !reflect.DeepEqual(e, event{State: "ready", URL: "https://" + selfHost, OwnerPin: fake().verified(t).ownerPin()}) || listened != cfg.Share {
 					t.Fatal("incorrect ready state or listener")
 				}
 			case reason := <-done:
