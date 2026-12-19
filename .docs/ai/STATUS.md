@@ -37,7 +37,7 @@ As of 2026-12-19
 > The iPhone synced both tagged hosts. The desktop opened the homelab inbox.
 ### [now] Native notifications
 - Open new decisions, approvals and critical alerts on their own host from a generic banner
-> Both hosts registered the phone. Neither test banner was seen. Apple acceptance is unknown.
+> Apple accepted both tests. The owner saw the Mac approval and homelab critical alert banners on the iPhone.
 
 ## Later
 ### [later] Larkline view of the same STATUS.md
@@ -56,5 +56,5 @@ As of 2026-12-19
 ## Not verified
 - Real session hooks and configured fixers
 - Independent iPhone access with the laptop asleep
-- Apple notification delivery and opening a live item on a physical iPhone
+- Whether tapping each banner opens the correct item on the originating host
 - Archify and status boards on a physical phone, plus Archify generation through Copilot CLI
