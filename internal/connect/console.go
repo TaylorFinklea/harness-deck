@@ -68,6 +68,9 @@ func (m *Manager) peers(w http.ResponseWriter, r *http.Request) {
 // Reject proxy headers even for SameSite requests.
 func (m *Manager) console(addr string) http.Handler {
 	mux := http.NewServeMux()
+	if m.pushDiagnostics != nil {
+		mux.Handle("GET /api/local/push-diagnostics", m.pushDiagnostics)
+	}
 	mux.HandleFunc("GET /api/local/network", m.network)
 	mux.HandleFunc("POST /api/local/network", m.network)
 	mux.HandleFunc("POST /api/local/peers", m.peers)

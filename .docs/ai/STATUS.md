@@ -1,5 +1,5 @@
 # Harness Deck status
-As of 2026-12-18
+As of 2026-12-19
 
 ## Shipped
 ### [done] Reports and dashboard
@@ -37,7 +37,7 @@ As of 2026-12-18
 > The iPhone synced both tagged hosts. The desktop opened the homelab inbox.
 ### [now] Native notifications
 - Open new decisions, approvals and critical alerts on their own host from a generic banner
-> The iPhone registered with both hosts. Live delivery checks are in progress.
+> Both hosts registered the phone. Neither test banner was seen. Apple acceptance is unknown.
 
 ## Later
 ### [later] Larkline view of the same STATUS.md
@@ -47,11 +47,11 @@ As of 2026-12-18
 - Confirm the homelab question from the iPhone with the laptop asleep
 
 ## Recently delivered
+- 2026-12-19 Tested local diagnostics for skipped sends, attempts and Apple responses with a simulated provider
 - 2026-12-18 Tested agent refresh and roadmap history with two saved Archify versions locally
 - 2026-12-18 Installed the signed companion on iPhone and tested native notification rules with simulated delivery
 - 2026-12-18 Set up an independent homelab inbox and verified publishing after restart
 - 2026-12-18 Verified fresh Codex and Claude Code sessions applied a decision and checked the repaired backup
-- 2026-12-18 Installed both signed Mac executables and verified the existing reports and answers
 
 ## Not verified
 - Real session hooks and configured fixers

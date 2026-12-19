@@ -42,6 +42,7 @@ func randomID() string {
 }
 
 type nativePush struct {
+	history  pushHistory
 	provider *apnsProvider
 	path     string
 	sharing  connect.Sharing
@@ -182,8 +183,17 @@ type nativeJob struct {
 }
 
 func (n *nativePush) enqueue(t nativeTarget) {
+	if n == nil {
+		return
+	}
+	alert := t.Kind == "alert"
 	d, lifetime := n.snapshot()
+	if lifetime == nil {
+		n.history.skip(alert, "sharing_unavailable")
+		return
+	}
 	if d.Token == "" {
+		n.history.skip(alert, "no_registration")
 		return
 	}
 	j := &nativeJob{lifetime, d.Version, t}
@@ -193,6 +203,7 @@ func (n *nativePush) enqueue(t nativeTarget) {
 	case n.queue <- j:
 		n.latest[t] = j
 	default: // best effort, never stall a watcher
+		n.history.skip(alert, "queue_full")
 	}
 }
 
@@ -218,28 +229,41 @@ func (s *Server) deliverNative(j *nativeJob) {
 			delete(n.latest, j.target)
 		}
 	}()
+	alert := j.target.Kind == "alert"
 	slot, lifetime := n.snapshot()
 	if lifetime != j.lifetime || slot.Version != j.version {
+		n.history.skip(alert, "registration_or_sharing_changed")
 		return
 	}
 	current, owner := n.sharing(true)
 	// Live owner verification may wait on the helper while another device
 	// answers the question or acknowledges the alert.
-	if current == nil || current != j.lifetime || !s.stillOpen(j.target) {
+	if current == nil || current != j.lifetime {
+		n.history.skip(alert, "owner_check")
+		return
+	}
+	if !s.stillOpen(j.target) {
+		n.history.skip(alert, "no_longer_open_or_readable")
 		return
 	}
 	n.mu.Lock()
 	d := n.slot
 	// A close and reopen during a queue or owner lookup supersedes the
 	// earlier opening. Only the newest pending job can start a send.
-	if n.latest[j.target] != j || current.Err() != nil || d.Version != j.version || d.Owner != owner || d.Token == "" {
+	if n.latest[j.target] != j {
+		n.mu.Unlock()
+		n.history.skip(alert, "superseded")
+		return
+	}
+	if current.Err() != nil || d.Version != j.version || d.Owner != owner || d.Token == "" {
+		n.history.skip(alert, "registration_or_sharing_changed")
 		n.mu.Unlock()
 		return
 	}
 	ctx, cancel := context.WithTimeout(current, 10*time.Second)
 	n.cancel = cancel
 	n.mu.Unlock()
-	invalid := n.provider.send(ctx, d.Token, d.Host, d.reference(j.target).Ref)
+	invalid := n.provider.send(ctx, d.Token, d.Host, d.reference(j.target).Ref, &n.history, alert)
 	cancel()
 	n.mu.Lock()
 	defer n.mu.Unlock()

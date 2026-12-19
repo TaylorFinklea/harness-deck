@@ -271,7 +271,7 @@ func TestNativeProvider(t *testing.T) {
 		resp.Header = http.Header{"Location": []string{"https://example.invalid"}}
 		return resp, nil
 	})
-	if p.send(t.Context(), token, "host-a", ref) || calls != 1 {
+	if p.send(t.Context(), token, "host-a", ref, &pushHistory{}, false) || calls != 1 {
 		t.Fatal("redirect or invalidation")
 	}
 	old := p.jwt
@@ -335,6 +335,10 @@ func TestNativeReportDeltas(t *testing.T) {
 		s.deliverNative(<-n.queue)
 	}
 	n.provider.transport = transport
+	events := diagnostics(t, s, "Approve it?", dir, "run #1")
+	if len(events) != 4 || events[1].Kind != "report" || events[1].Outcome != "apple_accepted" || events[3].Outcome != "apple_accepted" {
+		t.Fatal("missing decision and approval outcomes")
+	}
 	if len(want) != 0 {
 		t.Fatal("payload and inbox refs differ")
 	}
@@ -515,6 +519,9 @@ func TestNativeCoalescesPendingReopens(t *testing.T) {
 	for len(s.native.queue) > 0 {
 		s.deliverNative(<-s.native.queue)
 	}
+	if events := diagnostics(t, s); len(events) != 6 || events[0].Outcome != "skipped_superseded" || events[1].Outcome != "skipped_superseded" {
+		t.Fatal("missing superseded diagnostics")
+	}
 	if sent != 2 {
 		t.Fatalf("got %d sends, want one per live block", sent)
 	}
@@ -640,6 +647,9 @@ func TestNativeSendLifetime(t *testing.T) {
 	if len(n.queue) != cap(n.queue) {
 		t.Fatal("queue not bounded")
 	}
+	if events := diagnostics(t, s); len(events) != 2 || events[0].Outcome != "skipped_no_longer_open_or_readable" || events[1].Outcome != "skipped_queue_full" {
+		t.Fatal("missing skip diagnostics")
+	}
 	enroll(t, h, "")
 	for len(n.queue) > 0 {
 		s.deliverNative(<-n.queue)
@@ -684,6 +694,10 @@ func TestNativeSendLifetime(t *testing.T) {
 	n.enqueue(item)
 	stop()
 	s.deliverNative(<-n.queue)
+	events := diagnostics(t, s)
+	if events[len(events)-1].Outcome != "skipped_registration_or_sharing_changed" {
+		t.Fatal("missing sharing change diagnostic")
+	}
 	if n.slot.Token == "" {
 		t.Fatal("sent with sharing off")
 	}

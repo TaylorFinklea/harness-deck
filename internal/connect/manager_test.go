@@ -500,3 +500,25 @@ func TestSharingIdentity(t *testing.T) {
 		t.Fatal("retired system listener shares")
 	}
 }
+
+func TestPushDiagnosticsLocalOnly(t *testing.T) {
+	m := testManager(t, config.Default())
+	m.pushDiagnostics = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) })
+	const path = "push-diagnostics"
+	if w := call(m, path, "", nil); w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("local diagnostics unavailable or cacheable")
+	}
+	if w := call(m, path, "{}", nil); w.Code != 405 {
+		t.Fatal("diagnostics accepted POST")
+	}
+	for _, modify := range []func(*http.Request){
+		func(r *http.Request) { r.RemoteAddr = "192.0.2.1:7777" },
+		func(r *http.Request) { r.Host = "outside.invalid:7420" },
+		func(r *http.Request) { r.Header.Set("Origin", "https://outside.invalid") },
+		func(r *http.Request) { r.Header.Set("X-Forwarded-For", "127.0.0.1") },
+	} {
+		if w := call(m, path, "", modify); w.Code < 400 {
+			t.Fatal("diagnostics escaped console guard")
+		}
+	}
+}

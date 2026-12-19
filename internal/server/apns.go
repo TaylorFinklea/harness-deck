@@ -114,11 +114,12 @@ func (p *apnsProvider) authorization(now time.Time) string {
 	return p.jwt
 }
 
-// send reports only a permanent device rejection. RoundTrip never follows redirects or consults an environment proxy. Never
+// send returns true only for permanent device rejection. RoundTrip never follows redirects or consults an environment proxy. Never
 // log errors: the request URL itself contains a device token.
-func (p *apnsProvider) send(ctx context.Context, token, host, ref string) (invalidToken bool) {
+func (p *apnsProvider) send(ctx context.Context, token, host, ref string, history *pushHistory, alert bool) (invalidToken bool) {
 	auth := p.authorization(time.Now())
 	if auth == "" {
+		history.skip(alert, "signing")
 		return false
 	}
 	payload, _ := json.Marshal(map[string]any{
@@ -127,6 +128,7 @@ func (p *apnsProvider) send(ctx context.Context, token, host, ref string) (inval
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, apnsURL+token, bytes.NewReader(payload))
 	if err != nil || ctx.Err() != nil {
+		history.skip(alert, "request_not_ready")
 		return false
 	}
 	req.Header.Set("authorization", auth)
@@ -134,11 +136,21 @@ func (p *apnsProvider) send(ctx context.Context, token, host, ref string) (inval
 	req.Header.Set("apns-push-type", "alert")
 	req.Header.Set("apns-expiration", "0")
 	req.Header.Set("Content-Type", "application/json")
+	attempt := history.record(alert, "attempted", 0, 0)
 	resp, err := p.transport.RoundTrip(req)
 	if err != nil {
+		history.record(alert, "transport_unknown", attempt, 0)
 		return false
 	}
 	defer resp.Body.Close()
+	outcome := "unexpected_response"
+	switch {
+	case resp.StatusCode == http.StatusOK:
+		outcome = "apple_accepted"
+	case resp.StatusCode >= 400 && resp.StatusCode < 600:
+		outcome = "apple_rejected"
+	}
+	history.record(alert, outcome, attempt, resp.StatusCode)
 	if resp.StatusCode == http.StatusGone {
 		return true
 	}

@@ -63,6 +63,37 @@ version. Confirming the same device and token leaves queued sends intact.
 A conflict requires a fresh read and never permits taking over a
 different device's slot. There is no registration read endpoint.
 
+## Check a send locally
+
+Open `/api/local/push-diagnostics` on the sending host’s loopback console
+(for example, `http://127.0.0.1:7420/api/local/push-diagnostics` on a
+default installation). This read-only view is unavailable through the
+peer API or custom listener. Reading it never sends or retries a push.
+
+Each host keeps the last 32 events in memory, oldest first. Restarting
+clears them. If `provider_available` is false, native push did not initialize
+and there will be no events. A true value alone does not confirm enrollment.
+Use UTC time and category (report or critical alert) to find a test. Pair
+attempts and results by the process-local attempt number.
+
+- `skipped_*` gives the local reason an eligible item stopped before transport.
+  `skipped_sharing_unavailable` includes a saved registration that no
+  longer matches the current sharing owner.
+- `attempted` marks the start of the HTTP request. It may still be in flight.
+- `apple_accepted` means APNs returned HTTP 200. Device delivery, banner
+  presentation and opening the item all remain unverified.
+- `apple_rejected` means this request received a 4xx or 5xx response.
+  Check the recorded status. Rate limiting (429) and server errors (5xx)
+  can be temporary and do not invalidate the device registration.
+  Deck does not retry. `transport_unknown` means
+  there was no confirmed response. Other statuses are `unexpected_response`.
+
+Startup backlog, items outside the interruption policy and changes missed
+between polls do not enter the send path. An empty history cannot establish
+what happened. No diagnostic contains an item identifier, text, token,
+request URL, provider response body or raw error. Registration storage
+remains separate.
+
 ## Disable, recover or revoke
 
 - Turn off notifications for this host in the enrolled app while connected.
