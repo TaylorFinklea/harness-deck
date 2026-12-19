@@ -97,6 +97,7 @@ type Manager struct {
 	dir, name, helper string
 	settings          settings
 	active            *activation
+	pushDiagnostics   http.Handler
 	// The remote handler has no access to the desktop mux, even over IPC.
 	remote http.Handler
 	legacy http.Handler
@@ -376,10 +377,10 @@ func (m *Manager) sharing(verify bool) (context.Context, string) {
 }
 
 func Serve(cfg config.Config, legacy http.Handler, api func(string, string) http.Handler) error {
-	return ServeWithSharing(cfg, legacy, func(id, name string, _ Sharing) http.Handler { return api(id, name) })
+	return ServeWithSharing(cfg, legacy, nil, func(id, name string, _ Sharing) http.Handler { return api(id, name) })
 }
 
-func ServeWithSharing(cfg config.Config, legacy http.Handler, api func(string, string, Sharing) http.Handler) error {
+func ServeWithSharing(cfg config.Config, legacy, diagnostics http.Handler, api func(string, string, Sharing) http.Handler) error {
 	m, err := openManager(cfg, Home())
 	if err != nil {
 		return err
@@ -397,6 +398,7 @@ func ServeWithSharing(cfg config.Config, legacy http.Handler, api func(string, s
 	port = ln.Addr().(*net.TCPAddr).Port
 	m.remote = api(m.settings.HostID, m.name, m.sharing)
 	m.legacy = legacy
+	m.pushDiagnostics = diagnostics
 	addrFile := filepath.Join(m.dir, "port")
 	if err := jsonfile.AtomicWrite(addrFile, []byte(fmt.Sprint(port)), 0600); err != nil {
 		return err

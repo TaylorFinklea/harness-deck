@@ -313,7 +313,7 @@ func (s *Server) Serve() error {
 			}
 		}()
 	}
-	return connect.ServeWithSharing(s.cfg, s.GuardedHandler(), func(id, name string, sharing connect.Sharing) http.Handler {
+	return connect.ServeWithSharing(s.cfg, s.GuardedHandler(), http.HandlerFunc(s.pushDiagnostics), func(id, name string, sharing connect.Sharing) http.Handler {
 		// The manager now owns the private state lock. Initialize before either watcher.
 		s.native = openNativePush(config.Dir(), id, sharing)
 		if s.native != nil {
