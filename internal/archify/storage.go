@@ -124,7 +124,7 @@ func DeleteIndexed(dir, digest string) error {
 	})
 }
 
-func publish(dir, digest string, manifest, viewer []byte, explicit bool) error {
+func publish(dir, digest string, manifest, viewer []byte, explicit bool, board *boardLink) error {
 	return withProject(dir, func(root *os.Root) error {
 		marker := digest + ".deleted"
 		fi, err := root.Lstat(marker)
@@ -133,6 +133,9 @@ func publish(dir, digest string, manifest, viewer []byte, explicit bool) error {
 			return err
 		}
 		if suppressed {
+			if board != nil {
+				return errors.New("roadmap snapshot was deleted")
+			}
 			if !explicit {
 				return nil
 			}
@@ -143,6 +146,12 @@ func publish(dir, digest string, manifest, viewer []byte, explicit bool) error {
 		fi, err = root.Lstat(digest)
 		switch {
 		case errors.Is(err, os.ErrNotExist):
+			if board != nil {
+				manifest, err = board.link(manifest, digest)
+				if err != nil {
+					return err
+				}
+			}
 			tmp := ".import-" + rand.Text()
 			if err := root.Mkdir(tmp, 0700); err != nil {
 				return err
@@ -167,6 +176,26 @@ func publish(dir, digest string, manifest, viewer []byte, explicit bool) error {
 				if err != nil || !plain(info) {
 					return errors.New("incomplete or unsafe Archify run")
 				}
+			}
+			if board != nil {
+				run, err := openRun(root, digest)
+				if err != nil {
+					return err
+				}
+				defer run.Close()
+				stored, err := readRunFile(run, "viewer.html")
+				if err != nil || digestOf(stored) != digest {
+					return errors.New("stored viewer integrity check failed")
+				}
+				raw, err := readRunFile(run, "report.json")
+				if err != nil {
+					return err
+				}
+				linked, err := board.link(raw, digest)
+				if err != nil || linked == nil {
+					return err
+				}
+				return replaceManifest(run, linked)
 			}
 		}
 		if suppressed {
@@ -215,6 +244,10 @@ func ReadSnapshot(dir, name string) ([]byte, error) {
 		return nil, err
 	}
 	defer run.Close()
+	return readRunFile(run, name)
+}
+
+func readRunFile(run *os.Root, name string) ([]byte, error) {
 	var limit int64
 	switch name {
 	case "report.json":
@@ -229,6 +262,15 @@ func ReadSnapshot(dir, name string) ([]byte, error) {
 		return nil, err
 	}
 	return read(run, name, fi, limit)
+}
+
+// VerifiedViewer reads only the managed copy and verifies the digest in its path.
+func VerifiedViewer(dir string) ([]byte, error) {
+	data, err := ReadSnapshot(dir, "viewer.html")
+	if err != nil || digestOf(data) != filepath.Base(dir) {
+		return nil, errors.New("saved visual failed integrity verification")
+	}
+	return data, nil
 }
 
 // ManifestInfo checks the run directory even when its metadata is cached.
@@ -277,11 +319,15 @@ func SetArchived(dir string, archived bool) error {
 		if err != nil {
 			return err
 		}
-		tmp := ".archive-" + rand.Text()
-		if err := run.WriteFile(tmp, raw, 0600); err != nil {
-			return err
-		}
-		defer run.Remove(tmp)
-		return run.Rename(tmp, "report.json")
+		return replaceManifest(run, raw)
 	})
+}
+
+func replaceManifest(run *os.Root, raw []byte) error {
+	tmp := ".archive-" + rand.Text()
+	if err := run.WriteFile(tmp, raw, 0600); err != nil {
+		return err
+	}
+	defer run.Remove(tmp)
+	return run.Rename(tmp, "report.json")
 }

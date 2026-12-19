@@ -8,7 +8,7 @@
 
 // Bump CACHE name whenever the precached shell list changes — old SWs
 // will purge their prior cache on activate.
-const CACHE = 'harness-deck-v3';
+const CACHE = 'harness-deck-v4';
 const SHELL = ['/', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -60,7 +60,10 @@ self.addEventListener('fetch', (event) => {
     fetch(req)
       .then(async (resp) => {
         // Only cache same-origin successful HTML/CSS/JS/icon responses.
-        if (resp.ok && !resp.redirected && !/no-store/i.test(resp.headers.get('Cache-Control') || '') &&
+        // The live projects index is no-store for older workers. Only this
+        // worker's sanitized reconstruction may be saved for offline use.
+        if (resp.ok && !resp.redirected &&
+            (path === '/api/projects' || !/no-store/i.test(resp.headers.get('Cache-Control') || '')) &&
             new URL(req.url).origin === self.location.origin) {
           const copy = resp.clone();
           if (path === '/api/reports' || path === '/api/projects') {
@@ -72,6 +75,7 @@ self.addEventListener('fetch', (event) => {
                 index.errors = [];
               } else {
                 for (const project of index.projects || []) {
+                  delete project.snapshots;
                   if (project.offline) {
                     project.history = project.offline.history;
                     project.history_total = project.offline.history_total;
@@ -87,7 +91,9 @@ self.addEventListener('fetch', (event) => {
         }
         return resp;
       })
-      .catch(() => caches.match(req).then((hit) => hit || caches.match('/')))
+      // A fetch still in flight in the old worker can recreate its cache
+      // after activation. Never read a previous generation's project index.
+      .catch(() => caches.open(CACHE).then(c => c.match(req).then(hit => hit || c.match('/'))))
   );
 });
 

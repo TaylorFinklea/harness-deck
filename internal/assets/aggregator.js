@@ -725,6 +725,7 @@
     projects.forEach(function (p) {
       var body = [];
       if (p.status) body.push(statusBoard(p.status));
+      if (p.snapshots) body.push(roadmapSnapshots(p));
       if (p.has_state) {
         var stateKey = p.project + '\x00current state';
         var stateCollapsed = !!collapsedSecs[stateKey];
@@ -772,6 +773,32 @@
       nodes.push(panel(p.project, right, body));
     });
     return nodes;
+  }
+
+  function roadmapSnapshots(p) {
+    var saved = p.snapshots, versions = saved.versions;
+    if (!versions.length) {
+      return el('div', { class: 'sb-meta snapshot', text: 'No roadmap snapshot. Ask your agent to create one with Archify.' });
+    }
+    function link(version, label) {
+      var url = reportURL({ project: p.project, run: version.run });
+      var date = new Date(version.created).toLocaleString();
+      return el('a', { href: url, data: { url: url }, text: label + date });
+    }
+    var match = saved.state === 'match';
+    var note = match ? 'Matches current board' : saved.state === 'edited'
+      ? 'Board edited since snapshot' : 'Cannot verify against STATUS.md';
+    var row = [
+      link(versions[0], 'Roadmap snapshot · '),
+      el('span', { class: 'sb-flag' + (match ? '' : ' warn'), text: note })
+    ];
+    if (versions.length > 1) {
+      row.push(el('details', {}, [
+        el('summary', { text: 'Other versions (' + (versions.length - 1) + ')' }),
+        el('ul', {}, versions.slice(1).map(function (v) { return el('li', {}, [link(v, '')]); }))
+      ]));
+    }
+    return el('div', { class: 'sb-meta snapshot' }, row);
   }
 
   /* historyRow — one run in the project-history timeline. Unlike itemRow

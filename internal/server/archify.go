@@ -1,12 +1,9 @@
 package server
 
 import (
-	"crypto/sha256"
-	"fmt"
 	"log"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"time"
 
 	"github.com/TaylorFinklea/harness-deck/internal/archify"
@@ -44,8 +41,8 @@ func (s *Server) handleArchify(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	data, err := archify.ReadSnapshot(entry.Dir, "viewer.html")
-	if err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != filepath.Base(entry.Dir) {
+	data, err := archify.VerifiedViewer(entry.Dir)
+	if err != nil {
 		http.Error(w, "Saved visual failed integrity verification", http.StatusConflict)
 		return
 	}

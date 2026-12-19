@@ -555,3 +555,27 @@ func TestDiscoverIgnoresEmptyMarkerEntries(t *testing.T) {
 		t.Fatalf("Discovered() with only blank entries = %v, want default-marker [handoff-repo]", got)
 	}
 }
+
+func TestFingerprintBoardRestoredTime(t *testing.T) {
+	root := t.TempDir()
+	proj := mkProject(t, root, "alpha", true)
+	file := filepath.Join(proj, ".docs", "ai", "STATUS.md")
+	if err := os.WriteFile(file, []byte("before"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager([]string{root}, nil, nil, filepath.Join(t.TempDir(), "projects.json"))
+	before := m.Fingerprint()
+	if err := os.WriteFile(file, []byte("edited"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(file, fi.ModTime(), fi.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if m.Fingerprint() == before {
+		t.Fatal("missed same-length board edit")
+	}
+}

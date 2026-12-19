@@ -350,7 +350,7 @@ func TestManagedSnapshotLinks(t *testing.T) {
 	central := filepath.Join(base, "reports")
 	digest := digestOf([]byte(page))
 	dir := ProjectDir(central, base)
-	must(t, publish(dir, digest, []byte("{}"), []byte(page), false))
+	must(t, publish(dir, digest, []byte("{}"), []byte(page), false, nil))
 	for _, path := range []string{dir, filepath.Join(dir, digest), filepath.Join(dir, digest, "report.json")} {
 		must(t, os.Rename(path, path+".moved"))
 		must(t, os.Symlink(path+".moved", path))

@@ -89,6 +89,7 @@ type cached struct {
 }
 
 type scan struct {
+	board         *boardLink
 	root          *os.Root
 	project, dest string
 	old, next     map[string]cached
@@ -250,7 +251,7 @@ func (s *scan) importHTML(name string, explicit bool) (string, error) {
 		if err := s.ready(stem); err != nil {
 			return "", err
 		}
-		if err := publish(s.dest, d.Artifact.SHA256, manifest, viewer, explicit); err != nil {
+		if err := publish(s.dest, d.Artifact.SHA256, manifest, viewer, explicit, s.board); err != nil {
 			return "", err // retry transient storage failures on the next scan
 		}
 	}

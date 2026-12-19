@@ -20,6 +20,7 @@ import (
 
 	"github.com/TaylorFinklea/harness-deck/internal/config"
 	"github.com/TaylorFinklea/harness-deck/internal/jsonfile"
+	"github.com/TaylorFinklea/harness-deck/internal/status"
 )
 
 // Project is one discovered project root.
@@ -152,12 +153,22 @@ func (m *Manager) Toggle(name string) error {
 var docNames = []string{"STATUS.md", "roadmap.md", "current-state.md"}
 
 // Fingerprint is a digest of discovered projects, their visibility, and the
-// size and mtime of each project's .docs/ai docs. The watcher compares it
+// doc metadata plus bounded board contents. The watcher compares it
 // between polls to decide when to push an SSE refresh.
 func (m *Manager) Fingerprint() string {
 	h := fnv.New64a()
 	for _, p := range m.Discovered() {
 		fmt.Fprintf(h, "%s\x00%t\x00", p.Name, p.Enabled)
+		// Restoring a board can preserve both timestamps and length.
+		if p.Enabled {
+			if dir, err := os.OpenRoot(p.Path); err == nil {
+				data, err := status.ReadBoard(dir)
+				dir.Close()
+				if err == nil {
+					fmt.Fprintf(h, "board:%s\x00", status.Fingerprint(data))
+				}
+			}
+		}
 		for _, doc := range docNames {
 			if fi, err := os.Stat(filepath.Join(p.Path, ".docs", "ai", doc)); err == nil {
 				fmt.Fprintf(h, "%s\x00%d\x00%d\x00", doc, fi.Size(), fi.ModTime().UnixNano())

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TaylorFinklea/harness-deck/internal/archify"
 	"github.com/TaylorFinklea/harness-deck/internal/config"
 )
 
@@ -496,5 +497,25 @@ func TestScanDeletedReportDropsFromCache(t *testing.T) {
 	}
 	if entries[0].Run != "r1" {
 		t.Errorf("after delete: remaining run = %q, want %q", entries[0].Run, "r1")
+	}
+}
+
+func TestRejectConflictingRoadmapMetadata(t *testing.T) {
+	root := t.TempDir()
+	cfg := config.Default()
+	cfg.CentralDir = filepath.Join(root, "reports")
+	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	dir := filepath.Join(archify.ProjectDir(cfg.CentralDir, root), a)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	doc := fmt.Sprintf(`{"schema":"harness-deck/report@1","id":"archify-%[1]s","project":"test","kind":"archify","status":"done","meta":[{"key":"status-sha256","value":"%[1]s"},{"key":"status-sha256","value":"%[2]s"}],"blocks":[{"type":"archify","digest":"%[1]s"}]}`, a, b)
+	if err := os.WriteFile(filepath.Join(dir, "report.json"), []byte(doc), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := New(cfg)
+	s.Scan([]string{root})
+	if len(s.Entries()) != 0 || !strings.Contains(strings.Join(s.Errors(), " "), "duplicate roadmap") {
+		t.Fatal(s.Entries(), s.Errors())
 	}
 }

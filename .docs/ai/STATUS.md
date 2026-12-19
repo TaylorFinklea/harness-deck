@@ -3,8 +3,7 @@ As of 2026-12-18
 
 ## Shipped
 ### [done] Reports and dashboard
-- Reports, inbox, live updates and answers
-- Projects view, search, themes and the phone app
+- Reports, inbox, live updates, answers, Projects, search, themes and the phone app
 ### [done] Herdr mobile inbox
 - Answer a blocked agent from the phone
 ### [done] Alerts
@@ -22,6 +21,8 @@ As of 2026-12-18
 - Import diagrams and explainers or collect them from enabled projects
 - Explore saved versions on desktop and phone
 > Codex and Claude Code diagrams collected locally and opened in a phone-sized browser
+### [done] Roadmap snapshots tested locally
+- Open the matching Archify snapshot, compare versions and see when the board has changed
 ### [done] Interactive and automated iPhone trials
 - Read reports at larger text sizes and add hosts with clearer connection guidance
 - Confirm or cancel an answer and retry a host after an outage
@@ -46,11 +47,11 @@ As of 2026-12-18
 - Confirm the homelab question from the iPhone with the laptop asleep
 
 ## Recently delivered
+- 2026-12-18 Tested agent refresh and roadmap history with two saved Archify versions locally
 - 2026-12-18 Installed the signed companion on iPhone and tested native notification rules with simulated delivery
 - 2026-12-18 Set up an independent homelab inbox and verified publishing after restart
 - 2026-12-18 Verified fresh Codex and Claude Code sessions applied a decision and checked the repaired backup
 - 2026-12-18 Installed both signed Mac executables and verified the existing reports and answers
-- 2026-12-17 Opened specific decisions and alerts from simulated notifications on iPhone and web
 
 ## Not verified
 - Real session hooks and configured fixers
