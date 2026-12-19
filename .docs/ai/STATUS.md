@@ -35,9 +35,9 @@ As of 2026-12-19
 > The upgrade preserved reports and answers. A homelab decision survived a service restart.
 ### [now] Reach each host from the iPhone
 > The iPhone synced both tagged hosts. The desktop opened the homelab inbox.
-### [now] Native notifications
+### [done] Native notifications
 - Open new decisions, approvals and critical alerts on their own host from a generic banner
-> Apple accepted both tests. The owner saw the Mac approval and homelab critical alert banners on the iPhone.
+> The owner saw both iPhone banners and confirmed each opened the correct item on its host.
 
 ## Later
 ### [later] Larkline view of the same STATUS.md
@@ -47,7 +47,7 @@ As of 2026-12-19
 - Confirm the homelab question from the iPhone with the laptop asleep
 
 ## Recently delivered
-- 2026-12-19 Upgraded both hosts with private notification diagnostics and verified data and access were preserved
+- 2026-12-19 Verified iPhone banners opened the Mac approval and homelab critical alert on their respective hosts
 - 2026-12-18 Tested agent refresh and roadmap history with two saved Archify versions locally
 - 2026-12-18 Installed the signed companion on iPhone and tested native notification rules with simulated delivery
 - 2026-12-18 Set up an independent homelab inbox and verified publishing after restart
@@ -56,5 +56,4 @@ As of 2026-12-19
 ## Not verified
 - Real session hooks and configured fixers
 - Independent iPhone access with the laptop asleep
-- Whether tapping each banner opens the correct item on the originating host
 - Archify and status boards on a physical phone, plus Archify generation through Copilot CLI
