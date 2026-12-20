@@ -1098,3 +1098,7 @@
   .hx-detail { padding: 10px 8px 12px; }
   .hx-add-peer .al-send-btn { width: 100%; }
 }
+
+.sb-meta.snapshot { margin: 0 0 14px; overflow-wrap: anywhere; }
+.snapshot a, .snapshot summary { color: var(--tn-blue); cursor: pointer; }
+.snapshot ul { margin: 5px 0; padding-left: 16px; }

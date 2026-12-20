@@ -37,16 +37,17 @@ type historyRun struct {
 // board (STATUS.md), its rendered .docs/ai docs, plus any reports it published with kind "roadmap" (the plan)
 // and the full timeline of every run for the project (the history).
 type projectView struct {
-	Offline          *offlineHistory `json:"offline,omitempty"`
-	Project          string          `json:"project"`
-	Status           *statusView     `json:"status,omitempty"`   // parsed STATUS.md, nil when absent
-	CurrentStateHTML string          `json:"current_state_html"` // rendered current-state.md
-	HasState         bool            `json:"has_state"`
-	RoadmapHTML      string          `json:"roadmap_html"` // rendered roadmap.md
-	HasRoadmap       bool            `json:"has_roadmap"`
-	Reports          []store.Entry   `json:"reports"`       // reports of kind "roadmap"
-	History          []historyRun    `json:"history"`       // runs, newest first (capped unless ?all=1)
-	HistoryTotal     int             `json:"history_total"` // total runs before the cap
+	Snapshots        *roadmapSnapshots `json:"snapshots,omitempty"`
+	Offline          *offlineHistory   `json:"offline,omitempty"`
+	Project          string            `json:"project"`
+	Status           *statusView       `json:"status,omitempty"`   // parsed STATUS.md, nil when absent
+	CurrentStateHTML string            `json:"current_state_html"` // rendered current-state.md
+	HasState         bool              `json:"has_state"`
+	RoadmapHTML      string            `json:"roadmap_html"` // rendered roadmap.md
+	HasRoadmap       bool              `json:"has_roadmap"`
+	Reports          []store.Entry     `json:"reports"`       // reports of kind "roadmap"
+	History          []historyRun      `json:"history"`       // runs, newest first (capped unless ?all=1)
+	HistoryTotal     int               `json:"history_total"` // total runs before the cap
 }
 
 type offlineHistory struct {
@@ -166,6 +167,7 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 		}
 		activeRoots[p.Path] = true
 		pv.Status = s.projectStatus(p.Path, now)
+		pv.Snapshots = snapshotsFor(p.Path, pv.Status, allReports[p.Name])
 		aiDir := filepath.Join(p.Path, ".docs", "ai")
 		csPath := filepath.Join(aiDir, "current-state.md")
 		rmPath := filepath.Join(aiDir, "roadmap.md")
@@ -201,6 +203,8 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	// Older workers cannot sanitize roadmap links. They must skip this index.
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"projects":   views,
@@ -301,4 +305,39 @@ func (s *Server) handleProjectToggle(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write([]byte(`{"ok":true}`))
+}
+
+// Select from all managed visuals before the ordinary history cap. The first
+// matching version wins even if a later snapshot describes a different board.
+type roadmapSnapshots struct {
+	State    string            `json:"state"`
+	Versions []snapshotVersion `json:"versions"`
+}
+type snapshotVersion struct {
+	Run     string `json:"run"`
+	Created string `json:"created"`
+}
+
+func snapshotsFor(root string, board *statusView, entries []store.Entry) *roadmapSnapshots {
+	out := &roadmapSnapshots{State: "unknown", Versions: []snapshotVersion{}}
+	if board != nil && board.fingerprint != "" {
+		out.State = "edited"
+	}
+	for _, e := range store.RoadmapEntries(entries, root) {
+		out.Versions = append(out.Versions, snapshotVersion{e.Run, e.Created})
+		if out.State == "edited" && board.fingerprint == e.BoardHash {
+			out.State = "match"
+			i := len(out.Versions) - 1
+			match := out.Versions[i]
+			copy(out.Versions[1:], out.Versions[:i])
+			out.Versions[0] = match
+		}
+	}
+	if len(out.Versions) == 0 {
+		if out.State == "unknown" {
+			return nil
+		}
+		out.State = "missing"
+	}
+	return out
 }

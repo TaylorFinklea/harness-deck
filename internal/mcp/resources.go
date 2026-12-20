@@ -13,6 +13,9 @@ Use the current project's name and keep independent outcomes separate.
   investigation), publish_report with the result, evidence and any limits.
   Keep routine reports quiet: status done, no interactive blocks. Use kind
   "roadmap" for multi-session plans.
+• Where the owner has authorized roadmap snapshots, the lead agent
+  refreshes Archify after material STATUS.md changes. Follow Roadmap
+  snapshots in harness-deck://publishing, checking for a saved match first.
 • Use the harness picker for a simple immediate choice. When a choice needs
   context or must survive the session, publish a separate awaiting-review
   report with an ask, decision or approval. Include options and tradeoffs.

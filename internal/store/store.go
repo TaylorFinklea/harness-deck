@@ -25,6 +25,7 @@ import (
 // Entry is the indexed summary of one report. The full manifest is loaded
 // on demand via Get.
 type Entry struct {
+	BoardHash   string    `json:"-"`
 	ArchifyRoot string    `json:"-"`
 	Project     string    `json:"project"`
 	Run         string    `json:"run"`
@@ -326,12 +327,8 @@ func (s *Store) Get(project, run string) (*manifest.Report, Entry, error) {
 	}
 	rep, err := manifest.Parse(data)
 	if err == nil && found.ArchifyRoot != "" {
-		if rep.ID != run || len(rep.Blocks) != 1 {
-			return nil, *found, fmt.Errorf("invalid Archify report")
-		}
-		b, ok := rep.Blocks[0].Body.(*manifest.ArchifyBlock)
-		if !ok || "archify-"+b.Digest != run {
-			return nil, *found, fmt.Errorf("invalid Archify digest")
+		if err := archify.CheckReport(rep, run); err != nil {
+			return nil, *found, err
 		}
 		rep.Project = found.Project
 	}
@@ -366,6 +363,14 @@ func loadEntry(path, source string) (Entry, string, error) {
 		SearchText: manifest.BlockText(rep),
 	}
 	if source == "archify" {
+		if err := archify.CheckReport(rep, e.Run); err != nil {
+			return Entry{}, "", err
+		}
+		for _, kv := range rep.Meta {
+			if kv.Key == archify.BoardKey && validDigest(kv.Value) {
+				e.BoardHash = kv.Value
+			}
+		}
 		return e, "", nil
 	}
 	if fi, statErr := os.Stat(path); statErr == nil {
@@ -428,4 +433,25 @@ func respModTime(dir string) time.Time {
 		return fi.ModTime()
 	}
 	return time.Time{}
+}
+
+// RoadmapEntries returns visible snapshots newest first without reordering
+// the shared index. Finalize receipts may differ in UTC offset and precision.
+func RoadmapEntries(entries []Entry, root string) []Entry {
+	var versions []Entry
+	for _, e := range entries {
+		if e.ArchifyRoot == root && e.BoardHash != "" && !e.Archived {
+			versions = append(versions, e)
+		}
+	}
+	sort.Slice(versions, func(i, j int) bool {
+		a, b := versions[i], versions[j]
+		at, _ := time.Parse(time.RFC3339, a.Created)
+		bt, _ := time.Parse(time.RFC3339, b.Created)
+		if at.Equal(bt) {
+			return a.Run > b.Run
+		}
+		return at.After(bt)
+	})
+	return versions
 }

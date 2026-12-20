@@ -474,3 +474,44 @@ Network access, external navigation, exports and nested readers are restricted.
 Use the original trusted file for features unavailable inside Deck. Preserve
 the embedded license notices when redistributing a visual and check rights
 to any logos or other third-party content.
+
+### Roadmap snapshots
+
+For projects where the owner has authorized roadmap snapshots, the lead
+agent refreshes the visual when updating a milestone, blocker, decision or
+verification gap materially changes what can proceed. Skip cosmetic changes.
+Deck never starts an agent. From the enabled project root:
+
+1. Run `hdeck status check .` and `hdeck archify roadmap --project .`.
+   Save the first field as the board SHA-256. If the second field is a run
+   ID, reuse that snapshot and stop. This also handles a board reverting
+   to a previous version. Stop on errors.
+2. Use the Archify skill to author a dated explainer in a fresh run folder
+   under `.archify/`. Use only the checked STATUS.md. Show what is blocked,
+   what a choice unlocks and what can proceed. Draw a dependency only when
+   the board states it. Keep inferences separate and labeled. Card order
+   never establishes a dependency. Include Needs you and Not verified,
+   flag missing evidence, and never claim live activity. Keep the meaning
+   clear in text or steps because Deck suppresses nested readers. Inspect
+   all embedded content for sensitive details before generating the HTML.
+3. With `run` set to the new folder, `hash` to the saved first field and
+   `ARCHIFY_CLI` to the skill's bin/archify.mjs, run:
+
+   ```sh
+   ARCHIFY_UPDATE_CHECK_DISABLED=1 node "$ARCHIFY_CLI" finalize explainer \
+     "$run/candidate.archify.md" "$run/roadmap.html" --json > "$run/roadmap.finalize.json" &&
+   hdeck archify import "$run/roadmap.html" --project . --roadmap "$hash"
+   ```
+
+4. Repeat the roadmap check and confirm the saved run ID. If the board
+   changed during generation, start again with the updated board. Report
+   failures without deleting older versions or enabling collection.
+   When collection is already enabled it may import the visual first.
+   Linking it preserves the saved copy, its archive state and deletion
+   protections. Never restore a deleted version as part of a refresh.
+
+Projects shows the newest matching version and links other unarchived
+versions. If no version matches, even after a date-only edit, it shows the
+latest with a warning. Missing or invalid boards leave freshness unknown.
+A match verifies the source bytes recorded by the agent, not the accuracy
+of its interpretation.

@@ -90,7 +90,8 @@ usage:
   harness-deck contract [--publishing]       print the embedded report contract
   harness-deck mcp                           start a stdio MCP server (optional)
   harness-deck alert <raise|inbox|note|resolve|list>  raise and work alerts
-  harness-deck archify import <file.html> --project <root>  save a finalized visual
+  harness-deck archify import <file.html> --project <root> [--roadmap <sha256>]
+  harness-deck archify roadmap --project <root>  show board hash and matching snapshot
   harness-deck status check <path>... | --all check project STATUS.md files
   harness-deck status new [title]            print a starter STATUS.md
   harness-deck vapid                         generate the VAPID keypair for push

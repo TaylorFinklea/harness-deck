@@ -22,24 +22,24 @@ const commitTTL = time.Minute
 // format, and Raw then carries its text so the view can show the source
 // beside the problems instead of guessing.
 type statusView struct {
-	Board      status.Board     `json:"board"`
-	Problems   []status.Problem `json:"problems"`
-	Raw        string           `json:"raw,omitempty"`
-	LastCommit string           `json:"last_commit,omitempty"` // YYYY-MM-DD, local time
-	Stale      bool             `json:"stale"`
+	fingerprint string
+	Board       status.Board     `json:"board"`
+	Problems    []status.Problem `json:"problems"`
+	Raw         string           `json:"raw,omitempty"`
+	LastCommit  string           `json:"last_commit,omitempty"` // YYYY-MM-DD, local time
+	Stale       bool             `json:"stale"`
 }
 
 // maxStatusBytes bounds how much of a STATUS.md is read. A valid file is at
 // most 60 short lines; anything near this size is not a status file.
-const maxStatusBytes = 64 << 10
+const maxStatusBytes = status.MaxBytes
 
 // maxStatusProblems bounds how many problems one file reports to the view.
 const maxStatusProblems = 50
 
-// statusCacheEntry is one parsed STATUS.md, memoized by mtime and size.
+// statusCacheEntry is one parsed STATUS.md, memoized by content.
 type statusCacheEntry struct {
-	mod  time.Time
-	size int64
+	hash string
 	view statusView
 }
 
@@ -78,25 +78,26 @@ func staleBoard(asOf string, lastActivity time.Time) bool {
 var statusRelPath = filepath.Join(".docs", "ai", status.FileName)
 
 // parseStatus reads and parses a project's STATUS.md, reusing the cached
-// parse while the file's mtime and size are unchanged. ok is false when the
+// parse while the bytes are unchanged. ok is false when the
 // file is absent, unreadable, or not a plain file inside the project (see
 // openProjectFile). The read is bounded, so a file that grows after it is
 // opened still cannot be read whole.
 func (s *Server) parseStatus(root string) (statusView, bool) {
 	s.docMu.Lock()
 	defer s.docMu.Unlock()
-	f, fi, ok := openProjectFile(root, statusRelPath)
+	f, _, ok := openProjectFile(root, statusRelPath)
 	if !ok {
 		return statusView{}, false
 	}
 	defer f.Close()
 	path := status.Path(root)
-	if c, ok := s.statusCache[path]; ok && c.mod.Equal(fi.ModTime()) && c.size == fi.Size() {
-		return c.view, true
-	}
 	data, err := io.ReadAll(io.LimitReader(f, maxStatusBytes+1))
 	if err != nil {
 		return statusView{}, false
+	}
+	hash := status.Fingerprint(data)
+	if c, ok := s.statusCache[path]; ok && c.hash == hash {
+		return c.view, true
 	}
 	var view statusView
 	if len(data) > maxStatusBytes {
@@ -111,12 +112,13 @@ func (s *Server) parseStatus(root string) (statusView, bool) {
 			view.Problems = view.Problems[:maxStatusProblems]
 		}
 		if view.Problems == nil {
+			view.fingerprint = hash
 			view.Problems = []status.Problem{}
 		} else {
 			view.Raw = string(data)
 		}
 	}
-	s.statusCache[path] = statusCacheEntry{mod: fi.ModTime(), size: fi.Size(), view: view}
+	s.statusCache[path] = statusCacheEntry{hash: hash, view: view}
 	return view, true
 }
 
