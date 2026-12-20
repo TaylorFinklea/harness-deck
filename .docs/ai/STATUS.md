@@ -21,7 +21,7 @@ As of 2026-12-19
 - Import diagrams and explainers or collect them from enabled projects
 - Explore saved versions on desktop and phone
 > Codex and Claude Code diagrams collected locally and opened in a phone-sized browser
-### [done] Roadmap snapshots tested locally
+### [done] Roadmap snapshots in Projects
 - Open the matching Archify snapshot, compare versions and see when the board has changed
 ### [done] Interactive and automated iPhone trials
 - Read reports at larger text sizes and add hosts with clearer connection guidance
@@ -47,8 +47,8 @@ As of 2026-12-19
 - Confirm the homelab question from the iPhone with the laptop asleep
 
 ## Recently delivered
+- 2026-12-19 Shipped Archify roadmap snapshots and version history to both hosts while preserving reports and decisions
 - 2026-12-19 Verified iPhone banners opened the Mac approval and homelab critical alert on their respective hosts
-- 2026-12-18 Tested agent refresh and roadmap history with two saved Archify versions locally
 - 2026-12-18 Installed the signed companion on iPhone and tested native notification rules with simulated delivery
 - 2026-12-18 Set up an independent homelab inbox and verified publishing after restart
 - 2026-12-18 Verified fresh Codex and Claude Code sessions applied a decision and checked the repaired backup
