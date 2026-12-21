@@ -1,5 +1,5 @@
 # Harness Deck status
-As of 2026-12-19
+As of 2026-12-21
 
 ## Shipped
 ### [done] Reports and dashboard
@@ -33,8 +33,8 @@ As of 2026-12-19
 ### [done] Desktop and homelab services
 - Run a signed desktop package at login and keep the homelab running independently
 > The upgrade preserved reports and answers. A homelab decision survived a service restart.
-### [now] Reach each host from the iPhone
-> The iPhone synced both tagged hosts. The desktop opened the homelab inbox.
+### [done] Reach each host from the iPhone
+> The owner confirmed the iPhone could open the homelab report while the laptop was asleep.
 ### [done] Native notifications
 - Open new decisions, approvals and critical alerts on their own host from a generic banner
 > The owner saw both iPhone banners and confirmed each opened the correct item on its host.
@@ -44,16 +44,14 @@ As of 2026-12-19
 ### [later] Tickets view in place of the Beads backlog
 
 ## Needs you
-- Confirm the homelab question from the iPhone with the laptop asleep
 
 ## Recently delivered
+- 2026-12-21 Confirmed independent iPhone access to the homelab while the laptop slept
 - 2026-12-19 Shipped Archify roadmap snapshots and version history to both hosts while preserving reports and decisions
 - 2026-12-19 Verified iPhone banners opened the Mac approval and homelab critical alert on their respective hosts
 - 2026-12-18 Installed the signed companion on iPhone and tested native notification rules with simulated delivery
 - 2026-12-18 Set up an independent homelab inbox and verified publishing after restart
-- 2026-12-18 Verified fresh Codex and Claude Code sessions applied a decision and checked the repaired backup
 
 ## Not verified
 - Real session hooks and configured fixers
-- Independent iPhone access with the laptop asleep
 - Archify and status boards on a physical phone, plus Archify generation through Copilot CLI
