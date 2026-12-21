@@ -434,3 +434,24 @@ func respModTime(dir string) time.Time {
 	}
 	return time.Time{}
 }
+
+// RoadmapEntries returns visible snapshots newest first without reordering
+// the shared index. Finalize receipts may differ in UTC offset and precision.
+func RoadmapEntries(entries []Entry, root string) []Entry {
+	var versions []Entry
+	for _, e := range entries {
+		if e.ArchifyRoot == root && e.BoardHash != "" && !e.Archived {
+			versions = append(versions, e)
+		}
+	}
+	sort.Slice(versions, func(i, j int) bool {
+		a, b := versions[i], versions[j]
+		at, _ := time.Parse(time.RFC3339, a.Created)
+		bt, _ := time.Parse(time.RFC3339, b.Created)
+		if at.Equal(bt) {
+			return a.Run > b.Run
+		}
+		return at.After(bt)
+	})
+	return versions
+}

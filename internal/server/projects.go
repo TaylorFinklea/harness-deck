@@ -323,10 +323,7 @@ func snapshotsFor(root string, board *statusView, entries []store.Entry) *roadma
 	if board != nil && board.fingerprint != "" {
 		out.State = "edited"
 	}
-	for _, e := range entries {
-		if e.ArchifyRoot != root || e.BoardHash == "" || e.Archived {
-			continue
-		}
+	for _, e := range store.RoadmapEntries(entries, root) {
 		out.Versions = append(out.Versions, snapshotVersion{e.Run, e.Created})
 		if out.State == "edited" && board.fingerprint == e.BoardHash {
 			out.State = "match"

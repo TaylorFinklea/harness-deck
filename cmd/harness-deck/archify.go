@@ -82,8 +82,8 @@ func checkRoadmap(cfg config.Config, p projects.Project, canonical string) error
 	}
 	index := store.New(cfg)
 	index.ScanProjects([]projects.Project{p})
-	for _, e := range index.Entries() {
-		if e.ArchifyRoot == p.Path && e.BoardHash == hash && !e.Archived {
+	for _, e := range store.RoadmapEntries(index.Entries(), p.Path) {
+		if e.BoardHash == hash {
 			if _, err := archify.VerifiedViewer(e.Dir); err != nil {
 				return err
 			}

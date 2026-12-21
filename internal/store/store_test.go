@@ -519,3 +519,19 @@ func TestRejectConflictingRoadmapMetadata(t *testing.T) {
 		t.Fatal(s.Entries(), s.Errors())
 	}
 }
+
+func TestRoadmapEntriesChronology(t *testing.T) {
+	entries := []Entry{
+		{Run: "old", Created: "2026-12-01T12:00:00+02:00"},
+		{Run: "a", Created: "2026-12-01T11:00:00Z"},
+		{Run: "b", Created: "2026-12-01T11:00:00.000Z"},
+		{Run: "new", Created: "2026-12-01T11:00:00.001Z"},
+	}
+	for i := range entries {
+		entries[i].ArchifyRoot, entries[i].BoardHash = "/atlas", "board"
+	}
+	got := RoadmapEntries(entries, "/atlas")
+	if len(got) != 4 || got[0].Run != "new" || got[1].Run != "b" || got[2].Run != "a" || got[3].Run != "old" || entries[0].Run != "old" {
+		t.Fatalf("unexpected order or mutated index: %v", got)
+	}
+}
