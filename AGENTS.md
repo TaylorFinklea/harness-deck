@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Instructions for any AI coding agent working with this repository (Claude Code,
-Codex, OpenCode, Cursor, Copilot, Pi, Gemini, …). `CLAUDE.md` imports this file.
+Codex, OpenCode, Cursor, Copilot, Pi, Gemini, …).
 
 **Route yourself first:**
 
