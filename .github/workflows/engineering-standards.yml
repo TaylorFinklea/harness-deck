@@ -1,0 +1,34 @@
+name: Engineering Standards
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  advisory:
+    name: Engineering Standards (advisory)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 2
+        continue-on-error: true
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - uses: TaylorFinklea/engineering-standards@df0e904b8495097fd862bfcc1edf765e19bb2822 # v0.1.0
+        id: report
+        if: steps.checkout.outcome == 'success'
+        timeout-minutes: 4
+        continue-on-error: true
+
+      - name: Flag incomplete checks
+        if: ${{ !cancelled() && (steps.checkout.outcome != 'success' || steps.report.outcome != 'success') }}
+        run: |
+          echo "::warning::Engineering Standards checkout or action failed. See the job log."
+          printf '## Standards · INCOMPLETE\n\n## Workflow Security · INCOMPLETE\n\nCheckout or action failed.\n' >> "$GITHUB_STEP_SUMMARY"
