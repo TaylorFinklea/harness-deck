@@ -37,7 +37,7 @@ self.addEventListener('fetch', (event) => {
   // obsolete question. Never substitute a stale page or the dashboard shell.
   const url = new URL(req.url);
   const alertLink = url.pathname === '/alerts' && url.searchParams.has('project') && url.searchParams.has('id');
-  const reportLink = url.pathname.startsWith('/r/') && url.searchParams.has('block');
+  const reportLink = url.pathname.startsWith('/r/') && (url.searchParams.has('block') || url.searchParams.has('thread'));
   const liveAlerts = url.pathname === '/api/alerts' && url.searchParams.has('live');
   if (url.origin === self.location.origin && (alertLink || reportLink || liveAlerts)) {
     event.respondWith(fetch(req, {cache: 'no-store'}).catch(() => new Response(

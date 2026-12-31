@@ -279,6 +279,11 @@ func (s *Server) Serve() error {
 	if s.cfg.Archify.AutoImport {
 		go s.collectArchify()
 	}
+	if s.cfg.Thread.Enabled {
+		go s.serveThread(context.Background())
+	} else { // what it kept while it was on still goes after its time
+		go s.expireThread(context.Background())
+	}
 	if s.agents != nil {
 		agentInterval := time.Duration(s.cfg.Agents.RefreshSec) * time.Second
 		if agentInterval <= 0 {
@@ -469,6 +474,10 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "report not found: "+err.Error(), http.StatusNotFound)
 		return
 	}
+	if q := r.URL.Query(); q.Has("thread") && !threadMeant(rep, entry, q.Get("thread")) {
+		threadRefuses(w, entry)
+		return
+	}
 	var responses map[string]respond.Response
 	if entry.ArchifyRoot != "" {
 		w.Header().Set("Cache-Control", "no-store")
@@ -524,6 +533,12 @@ func (s *Server) handleRespond(w http.ResponseWriter, r *http.Request) {
 		value = strings.Join(req.Values, ", ")
 		values = req.Values
 	}
+	query := r.URL.Query()
+	seal, linked := query.Get("thread"), query.Has("thread") // sent by a page that a link from Thread opened
+	if linked && !threadMeant(rep, entry, seal) {
+		http.Error(w, errThreadChanged.Error(), http.StatusConflict)
+		return
+	}
 	// Only answers the report actually offered are recorded, so a harness
 	// reading responses.json can trust an approval is exactly "approved" or
 	// "changes-requested" rather than whatever a client chose to send.
@@ -532,7 +547,19 @@ func (s *Server) handleRespond(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	answer := respond.Response{Block: req.Block, Value: value, Values: values, Note: req.Note}
-	if _, err := respond.Record(entry.Dir, project, run, answer); err != nil {
+	var check func(respond.File) error
+	if linked { // again, because it can have changed since
+		check = func(respond.File) error {
+			if now, e, err := s.store.Get(project, run); err != nil || e.Dir != entry.Dir || !threadMeant(now, e, seal) {
+				return errThreadChanged
+			}
+			return nil
+		}
+	}
+	if _, err := respond.RecordIf(entry.Dir, project, run, answer, check); err == errThreadChanged {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	} else if err != nil {
 		http.Error(w, "could not record response: "+err.Error(), http.StatusInternalServerError)
 		return
 	}

@@ -152,6 +152,8 @@ go test ./internal/render -run TestReport   # run one package / one test
 ./harness-deck register /path/to/project    # add a project root to the config
 ./harness-deck contract                     # print the embedded report contract (--publishing for the guide)
 ./harness-deck alert raise --title "…"      # raise an alert (inbox / note / resolve / list)
+./harness-deck thread                       # open Thread (add / list / remove choose what it reads)
+THREAD_DEMO=/tmp/demo go test ./internal/thread -run TestDemo  # an invented home folder to try it with
 ./harness-deck version
 ```
 
@@ -234,6 +236,19 @@ starting point:
   are no-ops; instructions are a mailbox with a `delivered_seq` cursor.
   `Runner` starts config-defined fixers (argv, never from an alert). Wired in
   `server/alerts.go` (watcher, push fan-out, herdr pane handoff).
+- **`thread`** — Thread, the opt-in page at `docs/THREAD.md` (`thread.enabled`):
+  observes boards, reports and pinned conversations on request, keeps the
+  owner's own acts (done, correct, copy, undo) as dated records, and derives the
+  lists from both. `Say` is bound to what was shown, so a changed item is
+  refused. All state is one private file under `~/.harness/thread`; `prune` and
+  `fade` own retention. `page/` is the one vanilla page, with a hash-based CSP.
+- **`threadgate`** — Thread's trust boundary: its own `127.0.0.1` listener on a
+  random port, one-time opening pages handed out over an owner-only Unix
+  socket, a bearer token per tab, and a live stream whose end locks the page.
+  Never add a Thread route to `server`, the phone or the peer API.
+- **`threadsource`** / **`checkoutsource`** — the read-only readers behind it:
+  one pinned Codex session file, and a checkout's board, reports and commit
+  times (Git files are parsed, `git` is never run).
 - **`push`** — Web Push delivery, stdlib-only: VAPID (RFC 8292) keypair gen
   + JWT signing, RFC 8291 `aes128gcm` payload encryption (HKDF + AES-GCM),
   HTTP POST to subscription endpoints, plus a JSON-backed subscription store.

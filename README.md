@@ -238,6 +238,12 @@ in with `hdeck alert inbox` (a one-line session hook does it for Claude Code and
 Codex). Setup: [`docs/SETUP.md`](docs/SETUP.md#11-optional-alerts-session-hooks-and-fixers);
 the rules agents follow: [`CONTRACT.md`](CONTRACT.md#alerts).
 
+## Thread
+
+Optional, and off by default. [Thread](docs/THREAD.md) is one page for what the boards,
+reports and lead conversations that you choose say. It reads them on this computer only.
+On each item you say that it is done, correct it, or copy a message to the lead.
+
 ## Security model
 
 The [optional peer API](docs/HOSTS.md) requires a verified Tailscale owner.

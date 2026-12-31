@@ -94,6 +94,9 @@ type Config struct {
 	// Alerts configures the Alerts view: where alert files live and which
 	// fixer commands may be started when the user leaves an instruction.
 	Alerts AlertsConfig `json:"alerts,omitempty"`
+	// Thread is the page that puts boards, reports and pinned conversations of chosen
+	// projects together, on its own port of this computer. Off by default.
+	Thread ThreadConfig `json:"thread,omitzero"`
 }
 
 // AlertsConfig drives the Alerts view. The store itself is always on (it is
@@ -113,6 +116,21 @@ func (c Config) AlertsDir() string {
 		return Expand("~/.harness/alerts")
 	}
 	return Expand(c.Alerts.Dir)
+}
+
+// ThreadConfig gates Thread. While it is off there is no listener, file or button.
+type ThreadConfig struct {
+	Enabled bool `json:"enabled,omitempty"`
+	// Dir is Thread's private folder. Default ~/.harness/thread.
+	Dir string `json:"dir,omitempty"`
+}
+
+// ThreadDir is Thread's expanded private folder.
+func (c Config) ThreadDir() string {
+	if c.Thread.Dir == "" {
+		return Expand("~/.harness/thread")
+	}
+	return Expand(c.Thread.Dir)
 }
 
 // BeadsConfig gates the read-only Backlog view. Fully opt-in: with Enabled
