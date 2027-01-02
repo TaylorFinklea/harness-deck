@@ -24,7 +24,7 @@ const (
 )
 
 const (
-	maxState = 4 << 20
+	maxState = 8 << 20
 	lockWait = 10 * time.Second
 )
 

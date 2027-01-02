@@ -34,6 +34,9 @@ It is off by default, and works on this computer only.
    hdeck thread
    ```
 
+There is room for twelve projects. Each one gets its own color and sign, and keeps them
+for as long as it is there.
+
 `hdeck thread list` shows what was added. `hdeck thread remove Garden` stops reading a
 project and deletes what was kept about it. `--all` does so for everything.
 

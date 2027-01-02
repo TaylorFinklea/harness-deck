@@ -119,8 +119,8 @@
 
   function build() {
     records = new Map(); renamed = new Map();
-    projects = view.projects.map((d, n) => {
-      const p = { id: d.id, name: d.name, n: n % 6, limit: d.limit, lead: d.lead, read: d.read, hidden: d.hidden };
+    projects = view.projects.map(d => {
+      const p = { id: d.id, name: d.name, n: d.color, limit: d.limit, lead: d.lead, read: d.read, hidden: d.hidden };
       const link = r => ({ ...r, project: p, links: new Set(), said: [] });
       const rows = d.rows.map(link);
       const acts = d.acts.map(a => {
@@ -170,7 +170,7 @@
     || (['outcome', 'correction'].includes(r.type) || r.kind === 'Answered' ? 'done' : r.type === 'card' ? 'plan' : 'note');
   function sections(p, name) {
     if (!p) {
-      if (name === 'gaps') return [['Incomplete', global.gaps.filter(r => r.project.limit)], ['Other projects', global.gaps.filter(r => !r.project.limit)]];
+      if (name === 'gaps') return [['Incomplete', global.gaps.filter(r => r.project.limit)], ['Nothing missing', global.gaps.filter(r => !r.project.limit)]];
       if (name !== 'need') return [[views[name], global[name]]];
       const band = b => global.need.filter(r => (r.band || '') === b);
       return [['Up first', band('first')], ['Also waiting', band('')], ['On your boards', band('board')], ['Copied', global.copied]];
@@ -209,11 +209,14 @@
     state = { view: name, project: scope?.id, item: selected?.id, detail: selected && s.detail ? '1' : '', form, proof: selected && s.item === selected.id && s.proof ? '1' : '' };
     if (timeline) Object.assign(state, { timeline: timeline.id, event: current?.id, filter, about: records.get(s.about)?.project === timeline ? s.about : '', expanded: target && (s.expanded || form && narrow.matches) ? '1' : '' });
   }
-  const anchor = () => records.get(state.about) || (selected && !listed(selected) ? selected : undefined);
+  const anchor = () => records.get(state.about);
   const itemsState = () => ({ ...state, timeline: '', event: '', filter: '', expanded: '', about: '', form: '' });
   const showProject = p => { notice = null; go({ project: p.id, item: p.need.includes(selected) ? selected.id : undefined }); };
   const onTimeline = (s, p, id, about) => ({ ...s, timeline: p.id, event: id, filter: '', expanded: '', form: '', about });
-  function historyFor(p, id, about) { go(onTimeline(state, p, id || (selected?.project === p && !listed(selected) ? selected.id : ''), about)); }
+  function historyFor(p, id, about) {
+    const from = id || (selected?.project === p && !listed(selected) ? selected.id : '');
+    go(onTimeline(state, p, from, about || from));
+  }
   function go(s, replace = false, focus) {
     resolve(s);
     const url = address(state);
@@ -276,10 +279,13 @@
     done: 'M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0 M5 8l2 2 4-4', plan: 'M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0 M8 4v4l3 1', menu: 'M3 8h.1M8 8h.1M13 8h.1',
     tick: 'M3 8.5l3.2 3.2L13 5', pen: 'M3 13l.8-3.2L11 2.6 13.4 5l-7.2 7.2z', send: 'M2.5 8h10M8.5 4l4 4-4 4', undo: 'M5.5 3 2.5 6l3 3M2.5 6H10a3.5 3.5 0 0 1 0 7H7', check: 'M13 5.5A5.5 5.5 0 1 0 13.5 9M13.5 2.5v3.3h-3.3',
     0: 'M8 14V7C8 3 4 3 2 3c0 4 2 5 6 5m0 1c0-3 2-4 6-4 0 4-3 5-6 5m-3 4h6', 1: 'M11 8a3 3 0 1 1-6 0 3 3 0 1 1 6 0M8 1v1m0 12v1M1 8h1m12 0h1M3 3l1 1m8 8 1 1m0-10-1 1M4 12l-1 1',
-    2: 'M2.5 7 8 2l5.5 5v6h-11zM6 13V9a2 2 0 0 1 4 0v4', 3: 'M2 6h8v8H2zM6 6V2h8v8h-4', 4: 'M2 7a6 6 0 1 1 1 4M2 3v4h4M8 5v3l2 1', 5: 'M2 14V6l6-4 6 4v8M5 14V8h6v6M5 11h6' };
+    2: 'M2.5 7 8 2l5.5 5v6h-11zM6 13V9a2 2 0 0 1 4 0v4', 3: 'M2 6h8v8H2zM6 6V2h8v8h-4', 4: 'M2 7a6 6 0 1 1 1 4M2 3v4h4M8 5v3l2 1', 5: 'M2 14V6l6-4 6 4v8M5 14V8h6v6M5 11h6',
+    6: 'M4 14V2.5h8L10 6l2 3.5H4', 7: 'M8 2c3 3.4 4.5 5.4 4.5 7.5a4.5 4.5 0 0 1-9 0C3.5 7.4 5 5.4 8 2', 8: 'M9 1.5 3.5 9H8l-1 5.5L12.5 7H8z', 9: 'M8 2v12M2.8 5l10.4 6M13.2 5 2.8 11',
+    10: 'M3 6h8v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM11 7h1a1.5 1.5 0 0 1 0 4h-1M5.5 2.5v1M8.5 2.5v1', 11: 'M8 2l1.8 3.8 4.2.5-3.1 2.9.8 4.1L8 11.3l-3.7 2 .8-4.1L2 6.3l4.2-.5z' };
   const glyph = find('#inbox-icon').content.firstElementChild;
   function icon(name) { const svg = glyph.cloneNode(true); svg.firstElementChild.setAttribute('d', paths[name]); return svg; }
-  const tile = p => span('ib-tile ib-color' + p.n, icon(p.n));
+  const hue = p => p ? ' ib-color' + p.n : '';
+  const tile = p => span('ib-tile' + hue(p), icon(p.n));
   const projectButton = p => named(button('ib-name', () => showProject(p), tile(p), span('ib-cut', p.name)), 'Open ' + p.name + ' items');
   const returnButton = (label, run = back) => named(button('ib-return', run, icon('back'), label), label ? 'Back to ' + label : 'Back');
   const subtitle = p => p.limit || 'Everything you added was read';
@@ -289,25 +295,31 @@
   const countView = v => v === 'gaps' ? global.gaps.filter(r => r.project.limit).length : global[v].length;
   function viewsNav() {
     const nav = named(el('nav', 'ib-views'), 'Inbox views');
-    for (const [id, label] of Object.entries(views)) nav.append(active(button('', () => home(id), icon(id), span('', label), num(countView(id))), !scope && !timeline && state.view === id));
+    for (const [id, label] of Object.entries(views)) {
+      const b = button('', () => home(id), icon(id), span('', label), num(countView(id)));
+      b.dataset.view = id;
+      nav.append(active(b, !scope && !timeline && state.view === id));
+    }
     return nav;
   }
   function rail() {
     const list = named(el('nav', 'ib-projects'), 'Projects');
     for (const p of projects) {
-      const n = p.need.length, b = button('', () => showProject(p), tile(p), span('ib-cut', p.name), n ? num(n) : p.limit ? icon('gaps') : null);
+      const n = p.need.length, b = button(hue(p).trim(), () => showProject(p), tile(p), span('ib-cut', p.name), n ? num(n) : p.limit ? icon('gaps') : null);
       b.title = `${p.name}: ${n ? n + ' waiting' : noRequest(p)}`;
       list.append(active(named(b, b.title), p === (timeline || scope)));
     }
-    return el('aside', 'ib-rail', el('h1', '', icon('thread'), 'Thread'), viewsNav(), el('h2', '', 'Projects'), list,
+    const side = el('aside', 'ib-rail', el('h1', '', span('ib-logo', el('i'), el('i'), el('i')), 'Thread'), viewsNav(), el('h2', '', 'Projects'), list,
       div('ib-bottom', checkButton(''), button('', showKeys, icon('unclear'), 'Shortcuts', key('?')), checkedLabel()));
+    side.dataset.scroll = 'rail';
+    return side;
   }
   function navHead() {
     const p = timeline || scope;
     const picker = named(button('ib-picker', showProjects, narrow.matches ? 'Projects' : 'All projects', key('A')), 'All projects');
     const menu = narrow.matches && named(button('ib-menu', showKeys, icon('menu')), 'Check and shortcuts');
     if (!p) return div('ib-navhead', div('ib-head', el('h2', '', views[state.view]), num(countView(state.view)), div('ib-grow'), picker, menu), narrow.matches && viewsNav());
-    const head = div('ib-head', scope ? returnButton('Inbox', () => home('need')) : returnButton('', () => go(itemsState())), scope ? tile(p) : projectButton(p), scope && el('h2', 'ib-cut', p.name), div('ib-grow'), picker);
+    const head = div('ib-head' + hue(p), scope ? returnButton('Inbox', () => home('need')) : returnButton('', () => go(itemsState())), scope ? tile(p) : projectButton(p), scope && el('h2', 'ib-cut', p.name), div('ib-grow'), picker);
     if (!scope) return head;
     return div('ib-navhead', head, named(el('nav', 'ib-tabs', active(button('', () => go({ ...itemsState(), proof: '', detail: '' }), 'Items'), !timeline),
       active(button('', () => { if (!timeline) historyFor(p); }, 'Timeline', num(p.timeline.length)), !!timeline)), p.name + ' views'));
@@ -317,11 +329,11 @@
   function itemButton(r) {
     const p = r.project, cover = r.group === 'cover', x = newest(r);
     const title = cover ? !scope ? p.name : p.need.length ? 'Coverage' : noRequest(p) : r.title;
-    const b = button('ib-item', () => go({ ...state, item: r.id, detail: '1', form: '', proof: '' }), !scope && tile(p), el('b', 'ib-cut', scope && cover && icon('gaps'), title));
+    const b = button('ib-item' + hue(p), () => go({ ...state, item: r.id, detail: '1', form: '', proof: '' }), !scope && tile(p), el('b', 'ib-cut', scope && cover && icon('gaps'), title));
     if (cover) { b.classList.add('ib-limit'); b.append(span('ib-reason', subtitle(p))); }
     else {
       const reason = x ? `${x.from}: ${x.quote || x.title}` : r.note && waits(r) ? 'You: ' + r.note : r.group === 'unclear' && r.why ? r.why : r.quote?.startsWith(r.title) ? r.quote.slice(r.title.length).replace(/^[\s.?!…]+/, '') || r.why : r.why || r.kind;
-      b.append(span('ib-date', r.items ? '' : fmtDate((x || r).date)), span('ib-reason ib-cut', scope ? reason : p.name + ' · ' + reason),
+      b.append(span('ib-date', r.items ? '' : fmtDate((x || r).date)), span('ib-reason ib-cut', !scope && span('ib-of', p.name), scope ? reason : ' · ' + reason),
         span('ib-source' + (r.news ? ' ib-news' : ''), r.items ? '' : hasDraft(r) ? 'Draft' : r.news || (lane(r) === 'fyi' ? r.kind : r.from)));
       if (r.group === 'copied') b.classList.add('ib-copied');
     }
@@ -344,8 +356,8 @@
     const toList = narrow.matches && returnButton(scope ? p.name : views[state.view], () => go({ ...state, detail: '', proof: '', form: '' }));
     const k = lane(r), rows = ['gaps', 'behind'].includes(k) ? [] : scope ? p[k] : global[k];
     const at = !narrow.matches && rows.includes(r) && span('ib-num', `${rows.indexOf(r) + 1} of ${rows.length}`);
-    if (!scope) return div('ib-head', toList, projectButton(p), div('ib-grow'), at);
-    return div('ib-head', toList, el('h2', '', { behind: 'Still open elsewhere', copied: 'Copied' }[k] || views[k]), div('ib-grow'), at);
+    if (!scope) return div('ib-head' + hue(p), toList, projectButton(p), div('ib-grow'), at);
+    return div('ib-head' + hue(p), toList, el('h2', '', { behind: 'Still open elsewhere', copied: 'Copied' }[k] || views[k]), div('ib-grow'), at);
   }
 
   // ---- acting ----
@@ -668,7 +680,7 @@
   const sources = p => div('ib-sources', el('h3', '', 'What is read'), ...p.read.map(s => div('', el('p', s.bad ? 'ib-news' : '', el('b', '', s.label), ' ', s.state), ...s.notes.map(n => el('p', 'ib-hint', n)))));
   function marker(r) {
     const kind = status(r), a = r.act || r.said.at(-1)?.act;
-    return span('ib-mark ib-' + kind, kind === 'you' ? icon({ done: 'tick', fix: 'pen', copy: 'send', open: 'undo' }[a?.kind] || 'tick') : ['done', 'plan'].includes(kind) ? icon(kind) : null);
+    return span('ib-mark ib-' + kind, kind === 'you' ? icon({ done: 'tick', fix: 'pen', copy: 'send', open: 'undo' }[a?.kind] || 'tick') : kind === 'done' ? icon('tick') : null);
   }
   function connected(r) { const a = anchor(); return a && r.project === a.project && (r === a || a.links.has(r)); }
   function timeButton(r) {
@@ -687,6 +699,8 @@
       list.append(timeButton(r));
       if (narrow.matches && r === current && state.expanded) list.append(div('ib-inline', readEvent(r)));
     }
+    relaid.disconnect();
+    for (const x of [list, ...many('.ib-inline', list)]) relaid.observe(x);
     return list;
   }
   function timeControls() {
@@ -694,7 +708,7 @@
     for (const [id, name] of Object.entries(filters)) {
       const n = id === 'all' ? timeline.timeline.length : timeline.timeline.filter(r => status(r) === id).length;
       if (id !== 'all' && !n) continue;
-      const b = button('', () => filter(id), name, num(n));
+      const b = button('', () => filter(id), id !== 'all' && span('ib-mark ib-' + id, id === 'done' ? icon('tick') : id === 'you' ? icon('pen') : null), name, num(n));
       b.dataset.filter = id;
       nav.append(active(b, state.filter === id));
     }
@@ -725,7 +739,9 @@
   function toast() {
     if (!notice) return null;
     const n = notice, mine = n.n && records.get('y' + n.n);
-    const node = div('ib-toast' + (n.bad ? ' ib-bad' : ''), span('', n.text), mine?.act.last && button('ib-link', () => undo(mine.act), 'Undo', !current?.act && key('Z')),
+    const of = !n.bad && byProject(n.pid), fresh = n !== popped;
+    popped = n;
+    const node = div('ib-toast' + hue(of) + (n.bad ? ' ib-bad' : '') + (fresh ? ' ib-fresh' : ''), of && span('ib-tile', icon('tick')), span('', n.text), mine?.act.last && button('ib-link', () => undo(mine.act), 'Undo', !current?.act && key('Z')),
       n.to && records.has(n.to) && button('ib-link', () => { const r = records.get(n.to); notice = null; historyFor(r.project, r.id, r.id); }, 'Show it'),
       mine && button('ib-link', () => { notice = null; go(onTimeline(state, mine.project, mine.id, records.get(n.item) && !listed(records.get(n.item)) ? n.item : '')); }, 'Timeline'));
     return node;
@@ -757,20 +773,46 @@
   function queue() {
     const list = timeline ? timelineList() : itemList();
     list.dataset.scroll = timeline ? 'time-' + timeline.id + state.filter : scope?.id || state.view;
-    const column = div('ib-column ib-queue' + (scope ? ' ib-local' : ''), navHead(), timeline && timeControls(), list, foot());
+    const column = div('ib-column ib-queue' + (scope ? ' ib-local' : '') + hue(timeline || scope), navHead(), timeline && timeControls(), list, foot());
     column.setAttribute('role', 'region');
     return named(column, timeline ? timeline.name + ' timeline' : scope ? scope.name + ' items' : views[state.view]);
   }
-  const keepScroll = () => { const list = find('[data-scroll]', box); if (list) scroll.set(list.dataset.scroll, list.scrollTop); };
+  // From the record that you came with, the thread runs to each one that belongs to it.
+  let woven = '';
+  const relaid = new ResizeObserver(() => { if (!locked && view) weave(); });
+  function weave() {
+    const list = find('.ib-events', box), a = list && anchor(), name = a ? timeline.id + a.id : '', fresh = name !== woven;
+    woven = name;
+    const rows = a ? many('.ib-linked', list) : [], from = rows.find(b => b.dataset.event === a.id);
+    if (!from || rows.length < 2) return;
+    const middle = b => b.offsetTop + find('.ib-mark', b).offsetTop + 9, y = middle(from), ends = rows.filter(b => b !== from).map(middle);
+    let svg = find('.ib-weave', list); // one that is here only follows its rows
+    if (!svg) {
+      svg = glyph.cloneNode(false);
+      svg.removeAttribute('viewBox');
+      svg.setAttribute('class', 'ib-weave' + (fresh ? ' ib-fresh' : ''));
+      svg.append(...ends.map(() => glyph.firstElementChild.cloneNode()));
+      list.append(svg);
+    }
+    svg.style.height = Math.max(y, ...ends) + 2 + 'px';
+    ends.forEach((to, i) => {
+      const out = 53 - Math.min(52, 22 + Math.abs(to - y) / 7);
+      svg.children[i].setAttribute('d', `M53 ${y}C${out} ${y} ${out} ${to} 53 ${to}`);
+      svg.children[i].setAttribute('pathLength', '1');
+    });
+  }
+  const keepScroll = () => { for (const x of many('[data-scroll]', box)) scroll.set(x.dataset.scroll, x.scrollTop); };
   function putScroll() {
-    const list = find('[data-scroll]', box), row = find('.ib-scroll button[aria-current]', box);
-    if (list) list.scrollTop = scroll.get(list.dataset.scroll) || 0;
+    for (const x of many('[data-scroll]', box)) x.scrollTop = scroll.get(x.dataset.scroll) || 0;
+    // What you chose stays in sight, also in the lists that only scroll in a small window.
+    for (const x of many(':is(.ib-projects,.ib-filters,.ib-navhead .ib-views) [aria-current]', box)) x.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const row = find('.ib-scroll button[aria-current]', box);
     if (row) row.scrollIntoView({ block: 'nearest' });
     return row;
   }
   // One lasting place tells a screen reader what the bar below the list says.
   const heard = find('#heard');
-  let spoken, rescued = 0;
+  let spoken, popped, rescued = 0;
   function announce() {
     if (spoken === notice && rescued === lost.length) return;
     heard.textContent = [lost.length > rescued && ended(LOST), notice?.text].filter(Boolean).join(' ');
@@ -782,8 +824,8 @@
     const column = find('.ib-queue', box), side = find('.ib-rail', box), held = document.activeElement?.closest('.ib-reader') ? document.activeElement : null;
     if (!projects.length || !column && !narrow.matches) return draw();
     keepScroll();
-    if (side) side.replaceWith(rail());
-    if (column && !find('.ib-form', column)) { column.replaceWith(queue()); const row = putScroll(); if (!held && !dialog.open) row?.focus({ preventScroll: true }); }
+    if (side) { const now = rail(); side.replaceWith(now); now.scrollTop = scroll.get('rail') || 0; }
+    if (column && !find('.ib-form', column)) { column.replaceWith(queue()); weave(); const row = putScroll(); if (!held && !dialog.open) row?.focus({ preventScroll: true }); }
   }
   function draw(focus) {
     if (locked || !view) return;
@@ -793,11 +835,12 @@
     const slim = narrow.matches, onlyReader = slim && !timeline && state.detail && selected, shell = div('ib-deck' + (timeline ? ' ib-time' : ''));
     if (!onlyReader) shell.append(queue());
     if (!slim || onlyReader) {
-      const header = timeline ? div('ib-head', el('h2', '', current ? fmtDate(current.date, true) : 'Timeline'), current && span('ib-date', stamp(current))) : selected ? heading(selected.project, selected) : div('ib-head');
+      const header = timeline ? div('ib-head' + hue(timeline), el('h2', '', current ? fmtDate(current.date, true) : 'Timeline'), current && span('ib-date', stamp(current))) : selected ? heading(selected.project, selected) : div('ib-head');
       const detail = current ? timeline ? readEvent(current) : readItem(current) : div('ib-copy', el('h2', '', view.check ? 'Nothing selected' : 'Not checked yet'), el('p', 'ib-explain', emptyText()), !view.check && div('ib-acts', checkButton('ib-act ib-go')));
-      shell.append(div('ib-column ib-reader', header, div('ib-scroll ib-read', detail), onlyReader && (notice || lost.length > 0) && div('ib-foot', rescue(), toast())));
+      shell.append(div('ib-column ib-reader' + hue(timeline || selected?.project), header, div('ib-scroll ib-read', detail), onlyReader && (notice || lost.length > 0) && div('ib-foot', rescue(), toast())));
     }
     box.replaceChildren(...(slim ? [shell] : [rail(), shell]));
+    weave();
     const row = putScroll(), area = find('.ib-form .ib-text', box);
     if (dialog.open) return;
     if (area) {
@@ -822,7 +865,7 @@
   }
   function showProjects() {
     const list = div('ib-picker-list'), here = timeline || scope || selected?.project;
-    for (const p of projects) list.append(active(button('ib-choice', () => { dialog.close(); showProject(p); }, tile(p), span('', p.name), span('ib-num', p.need.length ? p.need.length + ' for you' : noRequest(p)), span('ib-reason', subtitle(p))), p === here));
+    for (const p of projects) list.append(active(button('ib-choice' + hue(p), () => { dialog.close(); showProject(p); }, tile(p), span('', p.name), span('ib-num', p.need.length ? p.need.length + ' for you' : noRequest(p)), span('ib-reason', subtitle(p))), p === here));
     modal('All projects', list);
     (find('[aria-current]', list) || find('button', list))?.focus();
   }

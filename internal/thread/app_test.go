@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -400,12 +401,16 @@ func TestABusyProjectDoesNotFillTheFirstPlaces(t *testing.T) {
 
 func TestTooManyProjectsAreRefusedBeforeTheQuestion(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "One", "Two", "Three", "Four", "Five", "Six", "Seven")
-	last := w.conf[6]
+	var names []string
+	for i := range maxProjects + 1 {
+		names = append(names, fmt.Sprintf("Plot %d", i+1))
+	}
+	w := newWorld(t, names...)
+	last := w.conf[maxProjects]
 	if err := w.app.Check(last); err != nil {
 		t.Fatal(err)
 	}
-	w.conf = w.conf[:6]
+	w.conf = w.conf[:maxProjects]
 	w.init()
 	if err := w.app.Check(last); err == nil || !strings.Contains(err.Error(), "no room") {
 		t.Error(err)
@@ -464,5 +469,95 @@ func TestThePrivateFolderMayStillHaveToBeMade(t *testing.T) {
 	w.app.Dir = filepath.Join(in, "new", "Thread")
 	if err := w.app.Check(w.conf[0]); err == nil {
 		t.Error("the private folder would be in the project")
+	}
+}
+
+// Each project has a color and a sign of its own, as long as there is room for it.
+func TestEveryProjectHasItsOwnColorAndSign(t *testing.T) {
+	t.Parallel()
+	css, err := pageFiles.ReadFile("page/thread.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	js, err := pageFiles.ReadFile("page/thread.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	for i := range maxProjects {
+		_, rest, ok := strings.Cut(string(css), fmt.Sprintf(".ib-color%d { --p:", i))
+		if !ok {
+			t.Errorf("no color %d", i)
+			continue
+		}
+		color, _, _ := strings.Cut(rest, ";")
+		if j, twice := seen[color]; twice {
+			t.Errorf("%d and %d have the same color", i, j)
+		}
+		seen[color] = i
+		if !strings.Contains(string(js), fmt.Sprintf(" %d: '", i)) {
+			t.Errorf("no sign %d", i)
+		}
+	}
+}
+
+// The color is how you find a project again, so it stays when others come and go.
+func TestAProjectKeepsItsColor(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "One", "Two", "Three", "Four")
+	last := w.conf[3]
+	w.conf = w.conf[:3]
+	w.init()
+	colors := func() string {
+		var list []string
+		for _, p := range w.view().Projects {
+			list = append(list, fmt.Sprint(p.Name, " ", p.Color))
+		}
+		return strings.Join(list, ", ")
+	}
+	if got := colors(); got != "One 0, Two 1, Three 2" {
+		t.Fatal(got)
+	}
+	if err := w.app.Remove("One"); err != nil {
+		t.Fatal(err)
+	}
+	if got := colors(); got != "Two 1, Three 2" {
+		t.Error("after one is gone:", got)
+	}
+	if err := w.app.Add(last); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.app.Add(w.conf[1]); err != nil { // once more, with the same sources
+		t.Fatal(err)
+	}
+	if got := colors(); got != "Two 1, Three 2, Four 0" {
+		t.Error("after another came:", got)
+	}
+}
+
+// What was saved before projects had a color gets them in the order of the projects.
+func TestOlderStateGetsColors(t *testing.T) {
+	t.Parallel()
+	st := &State{Projects: []*Project{{}, {}, {Color: 1}, {}}}
+	st.color()
+	for i, want := range []int{0, 2, 1, 3} {
+		if st.Projects[i].Color != want {
+			t.Errorf("project %d has %d", i, st.Projects[i].Color)
+		}
+	}
+}
+
+// Leaving out the conversation is a choice. It is named where the sources are, and it is no gap.
+func TestAProjectWithoutAConversationHasNoGap(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "Garden")
+	w.board(0, "2026-12-23", "## Needs you\n- Alpha pot\n")
+	w.init().refresh(time.Hour)
+	p := w.view().Projects[0]
+	if p.Limit != "" {
+		t.Errorf("a gap: %q", p.Limit)
+	}
+	if !slices.ContainsFunc(p.Read[0].Notes, func(s string) bool { return strings.Contains(s, "--conversation") }) {
+		t.Errorf("not said: %q", p.Read[0].Notes)
 	}
 }

@@ -37,8 +37,8 @@ As of 2027-01-01
 ### [now] Thread: act on a briefing
 - Close, correct or bring back an item where you read it, and copy an editable message for the lead
 - Get asked again when an agent rewords a question you answered, and see what you said to which wording
-- Include reports from Deck's own folder for the projects you name
-> In main since January 1, off by default. In no release. Two acceptance reviews failed and were fixed, with no third.
+- Follow up to twelve projects, each in its own color, with reports from Deck's own folder if you name it
+> The colors are on a local branch, the rest is in main. Off by default and in no release.
 
 ## Later
 ### [later] Larkline view of the same STATUS.md
@@ -46,7 +46,7 @@ As of 2027-01-01
 
 ## Needs you
 - Try the first real Thread briefing, prepared for Seedkeep, and say what felt wrong or was missing
-- Decide whether Thread goes into a release
+- Decide whether Thread with the new colors goes into main and a release, and which projects it follows
 - Move the iPhone notification key to the new Mac by hand, then connect that Mac and the iPhone again
 
 ## Recently delivered
