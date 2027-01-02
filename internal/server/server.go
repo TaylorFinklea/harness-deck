@@ -471,6 +471,10 @@ func (s *Server) handleReports(w http.ResponseWriter, _ *http.Request) {
 // already recorded for its interactive blocks.
 func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	rep, entry, err := s.store.Get(r.PathValue("project"), r.PathValue("run"))
+	if err == store.ErrReplaced && r.URL.Query().Has("thread") {
+		threadRefuses(w, entry)
+		return
+	}
 	if err != nil {
 		http.Error(w, "report not found: "+err.Error(), http.StatusNotFound)
 		return
@@ -484,7 +488,7 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		rep.Blocks[0].Body.(*manifest.ArchifyBlock).ViewerURL = archifyURL(entry.Project, entry.Run)
 	} else {
-		answers, _ = respond.Load(entry.Dir)
+		answers, _ = respond.LoadFor(entry.Dir, entry.Project, entry.Run)
 	}
 	html, err := s.renderer.Report(rep, answers, entry.Sig())
 	if err != nil {
@@ -504,6 +508,8 @@ type respondRequest struct {
 	Asked  string   `json:"asked"` // manifest.Asked of the question as the page showed it
 }
 
+var errAsksNothing = errors.New("This report is finished and its answers belong to another report, so nothing is asked here.")
+
 var errQuestionChanged = errors.New("This question changed after you opened the page. Copy what you typed, then reload.")
 
 // handleRespond records the user's answer to an interactive block into the
@@ -511,7 +517,7 @@ var errQuestionChanged = errors.New("This question changed after you opened the 
 func (s *Server) handleRespond(w http.ResponseWriter, r *http.Request) {
 	project, run := r.PathValue("project"), r.PathValue("run")
 	_, entry, err := s.store.Get(project, run)
-	if err != nil {
+	if err != nil && err != store.ErrReplaced { // that is said below, in words for what was typed
 		http.Error(w, "report not found: "+err.Error(), http.StatusNotFound)
 		return
 	}
@@ -542,7 +548,7 @@ func (s *Server) handleRespond(w http.ResponseWriter, r *http.Request) {
 	// The report can have changed since the page was opened, and until the answer is saved. So
 	// all of it is checked once, under the lock that other writers of the report use too.
 	status := http.StatusInternalServerError
-	_, err = respond.RecordIf(entry.Dir, project, run, answer, func(respond.File) (manifest.Block, error) {
+	_, err = respond.RecordIf(entry.Dir, project, run, answer, func(saved respond.File) (manifest.Block, error) {
 		status = http.StatusConflict
 		now, e, err := s.store.Get(project, run)
 		if linked && (err != nil || e.Dir != entry.Dir || !threadMeant(now, e, seal)) {
@@ -554,6 +560,9 @@ func (s *Server) handleRespond(w http.ResponseWriter, r *http.Request) {
 		b, err := manifest.Question(now, req.Block)
 		if err != nil && err != manifest.ErrSharedID || err == nil && manifest.Asked(b) != req.Asked {
 			err = errQuestionChanged
+		}
+		if _, _, found := saved.For(now, b); err == nil && !found && !saved.Open(now, b) {
+			err = errAsksNothing
 		}
 		if err != nil {
 			return b, err

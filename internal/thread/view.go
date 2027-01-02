@@ -30,8 +30,10 @@ type ProjectView struct {
 	Hidden bool       `json:"hidden,omitempty"` // a conversation cannot be shown right now
 	ID     string     `json:"id"`
 	Name   string     `json:"name"`
-	Lead   string     `json:"lead"`  // a name for the conversation of its lead, if that is read here
-	Limit  string     `json:"limit"` // what is known to be missing
+	Color  int        `json:"color"`
+	Lead   string     `json:"lead"`           // a name for the conversation of its lead, if that is read here
+	Limit  string     `json:"limit"`          // what is known to be missing
+	Bare   bool       `json:"bare,omitempty"` // nothing was found that could say what waits
 	Read   []ReadView `json:"read"`
 	Rows   []*Row     `json:"rows"`
 	Acts   []ActView  `json:"acts"`
@@ -561,7 +563,7 @@ func (g *pager) arrange() {
 		band[it.r] = "first"
 	}
 	for _, p := range g.Projects {
-		v := &ProjectView{ID: p.ID, Name: p.Name, Rows: []*Row{}, Acts: []ActView{}}
+		v := &ProjectView{ID: p.ID, Name: p.Name, Color: p.Color, Rows: []*Row{}, Acts: []ActView{}}
 		for _, s := range p.Sources {
 			if s.Kind == conversation {
 				v.Lead, v.Hidden = opaque(s.ID), g.trouble[s.ID] != ""
@@ -1039,8 +1041,13 @@ func (g *pager) cover(p *Project, v *ProjectView) *Row {
 	if !p.hasDeck() {
 		v.Read[0].Notes = append(v.Read[0].Notes, "Reports in Deck's own folder are not read. To include them, add this project again with --deck-reports and its name in Deck.")
 	}
-	if v.Lead == "" {
-		gaps = append(gaps, "no conversation added")
+	if v.Lead == "" { // its owner chose that, so nothing is missing
+		v.Read[0].Notes = append(v.Read[0].Notes, "No conversation with a lead is read. To include one, add this project again with --conversation and its id.")
+	}
+	if v.Bare = !g.Refreshed.IsZero() && len(gaps) == 0 && len(p.Records) == 0 && !slices.ContainsFunc(p.Sources, func(s *Source) bool {
+		return s.Kind == conversation || s.Board != ""
+	}); v.Bare {
+		gaps = append(gaps, "no board and no recent report found")
 	}
 	if p.Aged.Open > 0 {
 		gaps = append(gaps, plural(p.Aged.Open, "unresolved item aged out", "unresolved items aged out"))

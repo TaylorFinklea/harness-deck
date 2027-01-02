@@ -234,7 +234,7 @@ func TestAnAnswerDoesNotCountForOtherWords(t *testing.T) {
 		"changed, dropped and closed":     {[]step{{"awaiting-review", metal, ""}, {"done", rest, ""}}, false, "there is an answer in Deck"},
 		"changed, then asked anew":        {[]step{{"awaiting-review", metal, ""}, {"awaiting-review", anew, ""}}, true, "could not be used"},
 		"changed, then dropped":           {[]step{{"awaiting-review", metal, ""}, {"awaiting-review", rest, ""}}, true, "could not be used"},
-		"dropped":                         {[]step{{"awaiting-review", rest, ""}}, false, "there is an answer in Deck"},
+		"dropped":                         {[]step{{"awaiting-review", rest, ""}}, true, "could not be used"}, // what it was given to is not known
 		"dropped, with its words":         {[]step{{"awaiting-review", rest, worded}}, false, "there is an answer in Deck"},
 		"changed and dropped, with them":  {[]step{{"awaiting-review", metal, worded}, {"awaiting-review", rest, worded}}, true, otherWords},
 		"closed without the answer":       {[]step{{"done", metal, none}}, true, "no answer is recorded"},
@@ -243,7 +243,7 @@ func TestAnAnswerDoesNotCountForOtherWords(t *testing.T) {
 		"closed with a broken file":       {[]step{{"done", bed, broken}}, true, "could not be used"},
 		"dropped, then without it":        {[]step{{"awaiting-review", rest, ""}, {"awaiting-review", rest, none}}, true, "no answer is recorded"},
 		"dropped, then with a bad file":   {[]step{{"awaiting-review", rest, ""}, {"awaiting-review", rest, broken}}, true, "could not be used"},
-		"dropped, then deleted":           {[]step{{"awaiting-review", rest, ""}, {"", "", ""}}, false, "there is an answer in Deck"},
+		"dropped, then deleted":           {[]step{{"awaiting-review", rest, worded}, {"", "", ""}}, false, "there is an answer in Deck"},
 		"changed, then deleted":           {[]step{{"awaiting-review", metal, ""}, {"", "", ""}}, true, "It is not there any more."},
 		"changed, closed with a bad file": {[]step{{"awaiting-review", metal, ""}, {"done", metal, broken}}, true, "could not be used"},
 	} {
@@ -360,6 +360,12 @@ func TestAnAnswerDoesNotCountForOtherWords(t *testing.T) {
 	t.Run("another layout", func(t *testing.T) {
 		w := start(t)
 		w.answeredAt("r1", "go", "approved")
+		path := filepath.Join(w.conf[0].Checkouts[0], ".harness/reports/r1/responses.json")
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.write(path, strings.Replace(string(data), `"value":`, `"asked":`+first+`,"value":`, 1))
 		w.report("r1", "awaiting-review", "", strings.Replace(first, `"id"`, "\n \"id\"", 1))
 		w.refresh(time.Hour)
 		if w.listed("seed plan") {

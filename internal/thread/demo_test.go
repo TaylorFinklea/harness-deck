@@ -47,7 +47,7 @@ func TestDemo(t *testing.T) {
 			t.Fatalf("%v: %s", err, out)
 		}
 	}
-	names := []string{"Orchard", "Tide Tables Exporter", "Paper Lantern", "Moon Garden", "Workshop 7-9", "HouseLedger"}
+	names := []string{"Orchard", "Tide Tables Exporter", "Paper Lantern", "Moon Garden", "Workshop 7-9", "HouseLedger", "Kite Log", "Bread Timer", "Harbor Radio", "Snow Report", "Tea Ledger", "Night Bus"}
 	for _, name := range names {
 		w.conf = append(w.conf, Enrollment{Name: name, Checkouts: []string{w.checkout(name)}})
 	}
@@ -65,6 +65,16 @@ func TestDemo(t *testing.T) {
 		w.board(3, day(1), "## Book\n### [next] Write chapter four\n## Needs you\n- Approve the chapter four outline. It has five scenes and ends at the pond.\n")
 		w.board(4, day(29), "## Room\n### [now] Door lights\n## Needs you\n- Choose the dimmer for the door lights. The wall box fits a slide or a dial.\n- Return the borrowed ladder\n- Confirm the fuse rating\n")
 		w.board(5, day(2), "## App\n### [now] Receipts\n## Needs you\n- Rename the export folder. The current name still says test.\n")
+		for i, board := range []string{
+			"## App\n### [now] Wind chart\n## Needs you\n- Pick the beach for the first test flight\n## Recently delivered\n- " + day(1) + " Flight list sorted by wind\n- " + day(3) + " Map of launch spots\n",
+			"## Timer\n### [now] Two loaves at once\n## Recently delivered\n- " + day(1) + " Proofing alarm works with the screen off\n## Not verified\n- Alarm volume on an older phone\n",
+			"## Radio\n### [next] Tide warnings\n## Needs you\n- Approve the new station sign. It has the lighthouse in blue.\n## Recently delivered\n- " + day(2) + " Evening schedule published\n",
+			"## Site\n### [now] Lift map\n## Recently delivered\n- " + day(4) + " Snow depth updates every hour\n",
+			"## App\n### [later] Brewing notes\n## Needs you\n- Name the spring blend\n- Choose a label. Two drafts are ready.\n",
+			"## Map\n### [now] Stop names in two languages\n## Recently delivered\n- " + day(1) + " Late routes drawn\n- " + day(2) + " Stops near the river corrected\n",
+		} {
+			w.board(6+i, day(1+i%3), board)
+		}
 		w.write(filepath.Join(w.conf[5].Checkouts[0], ".harness/reports/receipts/report.json"), fmt.Sprintf(`{"schema":"harness-deck/report@1","id":"receipts","project":"houseledger","harness":"codex","title":"Where old receipts go","status":"awaiting-review","created":%q,"verdict":"Two places work. The choice is yours.","blocks":[{"type":"decision","id":"keep","prompt":"Keep old receipts on this Mac or in the shared drive?","a":{"tag":"mac","title":"This Mac"},"b":{"tag":"drive","title":"Shared drive"}}]}`, ago(20*time.Hour).Format(time.RFC3339)))
 	} else {
 		w.board(0, now.Format(time.DateOnly), strings.Replace(orchard, "[later] Shared lists", "[now] Shared lists", 1))
@@ -98,7 +108,10 @@ func TestDemo(t *testing.T) {
 	}
 	for i, e := range w.conf {
 		for _, dir := range e.Checkouts {
-			at := ago([]time.Duration{20, 22, 40, 26, 29 * 24, 44}[i] * time.Hour)
+			at := ago([]time.Duration{20, 22, 40, 26, 29 * 24, 44}[i%6] * time.Hour)
+			if i > 5 {
+				at = ago(time.Duration(3+i) * time.Hour)
+			}
 			git(dir, at, "init", "-q", "-b", "main")
 			git(dir, at, "add", "-A")
 			git(dir, at, "commit", "-q", "-m", "Bring the board up to date")

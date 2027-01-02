@@ -41,16 +41,22 @@
   function filled(field) {
     return field.type === 'checkbox' ? field.checked : field.value.trim() !== '';
   }
-  window.HDDrafts = function (except) {
-    return Array.prototype.some.call(document.querySelectorAll('.hd-input, .hd-check'), function (field) {
-      return filled(field) && !(except && except.contains(field));
-    });
+  window.HDDrafts = function () {
+    return Array.prototype.some.call(document.querySelectorAll('.hd-input, .hd-check'), filled);
   };
 
   // lock keeps an answer as it is while it is on its way. The text field keeps its focus.
   function lock(panel, on) {
     panel.querySelectorAll('.hd-respond, .hd-check').forEach(function (e) { e.disabled = on; });
     panel.querySelectorAll('.hd-input').forEach(function (e) { e.readOnly = on; });
+  }
+
+  // empty clears what was sent. Firefox fills the fields again by their order when the page is
+  // loaded anew, so the note and the ticks would come back in another question, also if their
+  // own fields were taken off the page before.
+  function empty(panel) {
+    panel.querySelectorAll('.hd-input').forEach(function (e) { e.value = ''; });
+    panel.querySelectorAll('.hd-check').forEach(function (e) { e.checked = false; });
   }
 
   // showSaved puts a saved answer in the place of its controls, without a reload.
@@ -60,6 +66,7 @@
     line.setAttribute('role', 'status');
     value.textContent = answer;
     line.append('▸ saved ', value, note ? ' — ' + note : '');
+    if (controls.contains(document.activeElement)) document.activeElement.blur(); // Safari says nothing of a field that is removed
     controls.replaceWith(line);
     var link = document.querySelector('.open-asks-list a[href="#' + panel.id + '"]');
     if (!link) return;
@@ -78,8 +85,11 @@
     btn.textContent = 'recording…';
     post(btn, value, note, values).then(function () {
       var controls = panel && panel.querySelector('.ask-controls');
-      if (controls && window.HDDrafts(panel)) showSaved(panel, controls, values ? values.join(', ') : value, note);
-      else window.location.reload();
+      var field = document.activeElement; // a reload would send what is typed next to the keys
+      var writing = field && field.matches('.hd-input') && panel && !panel.contains(field);
+      if (panel) empty(panel);
+      if (controls && (writing || window.HDDrafts())) showSaved(panel, controls, values ? values.join(', ') : value, note);
+      else window.HDReload(true);
     }).catch(function (err) {
       btn.innerHTML = own;
       if (panel) lock(panel, false); else btn.disabled = false;

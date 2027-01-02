@@ -123,7 +123,7 @@ type blockView struct {
 	Answer *respond.Response // recorded answer
 	Open   bool              // it is asked, also if an earlier answer does not count
 	Was    string            // what that answer was given to, if it was given to other words
-	Doubt  string            // why an answer does not count, if nothing is asked any more
+	Doubt  string            // why there is no answer, or why it does not count, if nothing is asked any more
 	Asked  string            // manifest.Asked, which the page sends with an answer
 	Prior  []priorView       // the answers before that one, newest first
 }
@@ -223,8 +223,11 @@ func (r *Renderer) renderBlock(idx int, b manifest.Block, title string, rep *man
 				}
 				bv.Prior = append(bv.Prior, pv)
 			}
-		} else {
-			bv.Open = true
+		} else if bv.Open = answers.Open(rep, b); !bv.Open {
+			bv.Doubt = "the saved answers cannot be read"
+			if answers.Other {
+				bv.Doubt = "the saved answers belong to another report"
+			}
 		}
 	}
 	if b.Body == nil {

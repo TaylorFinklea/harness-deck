@@ -21,8 +21,7 @@ func alertTarget(a alerts.Alert) nativeTarget {
 // Both the live peer inbox and the watcher use the exact same projection.
 // Skip ambiguous, stale or unreadable questions even if the index counted them.
 func reportTargets(e store.Entry, rep *manifest.Report, answers respond.File) []nativeTarget {
-	if rep.Archived || rep.Status != "awaiting-review" || rep.Project != e.Project || rep.ID != e.Run ||
-		(answers.Project != "" && answers.Project != e.Project) || (answers.Run != "" && answers.Run != e.Run) {
+	if rep.Archived || rep.Status != "awaiting-review" || rep.Project != e.Project || rep.ID != e.Run {
 		return nil
 	}
 	counts := make(map[string]int)
@@ -70,7 +69,7 @@ func (s *Server) liveReportTargets(project, run string) []nativeTarget {
 	if err != nil || rep == nil {
 		return nil
 	}
-	answers, err := respond.Load(entry.Dir)
+	answers, err := respond.LoadFor(entry.Dir, project, run)
 	if err != nil {
 		return nil
 	}

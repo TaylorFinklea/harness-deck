@@ -7,9 +7,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/TaylorFinklea/harness-deck/internal/threadsource"
 )
 
 // ---- which sources are read ----
@@ -400,12 +403,16 @@ func TestABusyProjectDoesNotFillTheFirstPlaces(t *testing.T) {
 
 func TestTooManyProjectsAreRefusedBeforeTheQuestion(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "One", "Two", "Three", "Four", "Five", "Six", "Seven")
-	last := w.conf[6]
+	var names []string
+	for i := range maxProjects + 1 {
+		names = append(names, fmt.Sprintf("Plot %d", i+1))
+	}
+	w := newWorld(t, names...)
+	last := w.conf[maxProjects]
 	if err := w.app.Check(last); err != nil {
 		t.Fatal(err)
 	}
-	w.conf = w.conf[:6]
+	w.conf = w.conf[:maxProjects]
 	w.init()
 	if err := w.app.Check(last); err == nil || !strings.Contains(err.Error(), "no room") {
 		t.Error(err)
@@ -464,5 +471,181 @@ func TestThePrivateFolderMayStillHaveToBeMade(t *testing.T) {
 	w.app.Dir = filepath.Join(in, "new", "Thread")
 	if err := w.app.Check(w.conf[0]); err == nil {
 		t.Error("the private folder would be in the project")
+	}
+}
+
+// Each project has a color and a sign of its own, as long as there is room for it.
+func TestEveryProjectHasItsOwnColorAndSign(t *testing.T) {
+	t.Parallel()
+	css, err := pageFiles.ReadFile("page/thread.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	js, err := pageFiles.ReadFile("page/thread.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	for i := range maxProjects {
+		_, rest, ok := strings.Cut(string(css), fmt.Sprintf(".ib-color%d { --p:", i))
+		if !ok {
+			t.Errorf("no color %d", i)
+			continue
+		}
+		color, _, _ := strings.Cut(rest, ";")
+		if j, twice := seen[color]; twice {
+			t.Errorf("%d and %d have the same color", i, j)
+		}
+		seen[color] = i
+		if !strings.Contains(string(js), fmt.Sprintf(" %d: '", i)) {
+			t.Errorf("no sign %d", i)
+		}
+	}
+}
+
+// The color is how you find a project again, so it stays when others come and go.
+func TestAProjectKeepsItsColor(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "One", "Two", "Three", "Four")
+	last := w.conf[3]
+	w.conf = w.conf[:3]
+	w.init()
+	colors := func() string {
+		var list []string
+		for _, p := range w.view().Projects {
+			list = append(list, fmt.Sprint(p.Name, " ", p.Color))
+		}
+		return strings.Join(list, ", ")
+	}
+	if got := colors(); got != "One 0, Two 1, Three 2" {
+		t.Fatal(got)
+	}
+	if err := w.app.Remove("One"); err != nil {
+		t.Fatal(err)
+	}
+	if got := colors(); got != "Two 1, Three 2" {
+		t.Error("after one is gone:", got)
+	}
+	if err := w.app.Add(last); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.app.Add(w.conf[1]); err != nil { // once more, with the same sources
+		t.Fatal(err)
+	}
+	if got := colors(); got != "Two 1, Three 2, Four 0" {
+		t.Error("after another came:", got)
+	}
+}
+
+// What was saved before projects had a color gets them in the order of the projects.
+func TestOlderStateGetsColors(t *testing.T) {
+	t.Parallel()
+	st := &State{Projects: []*Project{{}, {}, {Color: 1}, {}}}
+	st.color()
+	for i, want := range []int{0, 2, 1, 3} {
+		if st.Projects[i].Color != want {
+			t.Errorf("project %d has %d", i, st.Projects[i].Color)
+		}
+	}
+}
+
+// Leaving out the conversation is a choice. It is named where the sources are, and it is no gap.
+func TestAProjectWithoutAConversationHasNoGap(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "Garden")
+	w.board(0, "2026-12-23", "## Needs you\n- Alpha pot\n")
+	w.init().refresh(time.Hour)
+	p := w.view().Projects[0]
+	if p.Limit != "" {
+		t.Errorf("a gap: %q", p.Limit)
+	}
+	if !slices.ContainsFunc(p.Read[0].Notes, func(s string) bool { return strings.Contains(s, "--conversation") }) {
+		t.Errorf("not said: %q", p.Read[0].Notes)
+	}
+}
+
+// An empty folder is read without a fault, but that is no evidence that nothing waits.
+func TestAProjectWithNothingToReadSaysSo(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "Empty", "Garden", "Reports", "Deck")
+	deck := filepath.Join(w.root, "deck", "empty")
+	w.app.CentralDir = filepath.Dir(deck)
+	if err := os.MkdirAll(deck, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	folder, why := w.app.DeckFolder("empty")
+	if why != nil {
+		t.Fatal(why)
+	}
+	w.conf[3].DeckReports = []DeckFolder{folder}
+	w.board(1, "2026-12-23", "## Later\n### [later] Alpha pot\n")
+	w.conf[2].Checkouts = []string{w.checkout("reports")}
+	w.write(filepath.Join(w.conf[2].Checkouts[0], ".harness/reports/one/report.json"), `{"schema":"harness-deck/report@1","id":"one","project":"reports","harness":"codex","title":"Pots","status":"awaiting-review","created":"2026-12-23T10:00:00Z","blocks":[{"type":"ask","id":"q","prompt":"Which pot?","mode":"text"}]}`)
+	w.init()
+	if p := w.view().Projects[0]; p.Bare {
+		t.Error("said before anything was read")
+	}
+	w.refresh(time.Hour)
+	for i, bare := range []bool{true, false, false, true} {
+		p := w.view().Projects[i]
+		if p.Bare != bare || bare != strings.Contains(p.Limit, "No board and no recent report") {
+			t.Errorf("%s: bare %v, %q", p.Name, p.Bare, p.Limit)
+		}
+	}
+}
+
+// A home folder behind a link is common on Linux. The reader follows no link, so the file is
+// kept under the real folder, whichever way it was named.
+func TestAConversationUnderALinkedHome(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "Garden").talk()
+	linked := filepath.Join(t.TempDir(), "home")
+	if err := os.Symlink(w.root, linked); err != nil {
+		t.Fatal(err)
+	}
+	e := w.conf[0]
+	for _, path := range []string{e.Conversation, strings.Replace(e.Conversation, w.root, linked, 1)} {
+		e.Conversation = path
+		p, err := e.enroll("test-mac", linked)
+		if err != nil {
+			t.Errorf("%s: %v", path, err)
+		} else if got := p.Sources[1].Grant.Path; got != w.conf[0].Conversation {
+			t.Errorf("kept %s", got)
+		}
+	}
+}
+
+// Another version of Codex is the likely reason, so it is named.
+func TestAnotherKindOfConversationIsNamed(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "Garden").talk()
+	w.init()
+	w.err = threadsource.ErrForm
+	w.refresh(time.Hour)
+	has(t, w.shown(), "Codex "+threadsource.Versions)
+}
+
+// Without the commits nobody can tell if a board is out of date, so that is a gap.
+func TestHistoryThatCannotBeReadIsAGap(t *testing.T) {
+	t.Parallel()
+	zero, one := strings.Repeat("0", 40), strings.Repeat("1", 40)
+	good := fmt.Sprintf("%s %s A <a@b.example> %d +0000\tcommit: x\n", zero, one, noon.Unix()-3600)
+	for name, c := range map[string]struct {
+		log string
+		gap bool
+	}{"none": {"", false}, "good": {good, false}, "malformed": {good + "nonsense\n", true}} {
+		w := newWorld(t, "Garden")
+		w.board(0, "2026-12-23", "## Later\n### [later] Alpha pot\n")
+		if c.log != "" {
+			git := filepath.Join(w.conf[0].Checkouts[0], ".git")
+			w.write(filepath.Join(git, "HEAD"), "ref: refs/heads/main\n")
+			w.write(filepath.Join(git, "logs/HEAD"), c.log)
+			w.write(filepath.Join(git, "logs/refs/heads/main"), good)
+		}
+		w.init()
+		w.refresh(time.Hour)
+		if p := w.view().Projects[0]; strings.Contains(p.Limit, "Some commits not read") != c.gap {
+			t.Errorf("%s: %q, %+v", name, p.Limit, p.Read)
+		}
 	}
 }

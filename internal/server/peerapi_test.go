@@ -236,8 +236,17 @@ func TestPeerAllowlist(t *testing.T) {
 	if _, err := recordAnswer(dir, "other", "run", respond.Response{Block: "pick", Value: "unrelated"}); err != nil {
 		t.Fatal(err)
 	}
-	if code, body := get(t, h, path); code != 409 || strings.Contains(body, "unrelated") {
-		t.Fatalf("wrong run's answers: %d %s", code, body)
+	// The answers to another run are not shown, and do not stop this one from being answered.
+	version, body := peerDetail(t, h, path)
+	if strings.Contains(body, "unrelated") || !strings.Contains(body, `"id":"pick"`) {
+		t.Fatalf("wrong run's answers: %s", body)
+	}
+	peerPost(t, h, path, peerBody(version, "0", `"block":"pick","value":"one"`), 200)
+	if f, err := respond.LoadFor(dir, "org/p & q", "run #1"); err != nil || f.Other || f.Responses["pick"].Value != "one" {
+		t.Fatalf("%+v %v", f, err)
+	}
+	if kept, _ := filepath.Glob(filepath.Join(dir, respond.FileName+".other-*")); len(kept) != 1 {
+		t.Fatalf("kept %v", kept)
 	}
 	if err := os.WriteFile(filepath.Join(dir, respond.FileName), []byte("broken"), 0o600); err != nil {
 		t.Fatal(err)

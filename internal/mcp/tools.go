@@ -178,9 +178,21 @@ func (s *Server) runDir(project, run, repoPath string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("repo_path: %w", err)
 		}
-		return filepath.Join(abs, ".harness", run), nil
+		return unlinked(abs, ".harness", run)
 	}
-	return filepath.Join(config.Expand(s.cfg.CentralDir), project, run), nil
+	return unlinked(config.Expand(s.cfg.CentralDir), project, run)
+}
+
+// unlinked joins a path below root. Deck follows no link there, so a report behind one would
+// never be shown, and its folder could be anywhere.
+func unlinked(root string, names ...string) (string, error) {
+	for _, name := range names {
+		root = filepath.Join(root, name)
+		if info, err := os.Lstat(root); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("%s is a link, which Deck does not follow. Put a real folder there", root)
+		}
+	}
+	return root, nil
 }
 
 // publishArgs is the input shape for publish_report. Manifest stays as
@@ -246,7 +258,7 @@ func (s *Server) toolPublishReport(_ context.Context, raw json.RawMessage) (Tool
 		if answers, err = loadAnswers(dir, rep.Project, rep.ID); err != nil {
 			return err
 		}
-		return jsonfile.AtomicWrite(target, append(pretty.Bytes(), '\n'), 0o644)
+		return jsonfile.AtomicWrite(target, append(pretty.Bytes(), '\n'), jsonfile.Perm(target))
 	}()
 	if err != nil {
 		return toolErr("write: " + err.Error()), nil

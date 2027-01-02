@@ -5,7 +5,8 @@ day. It is in no release yet. It was based on `feature/thread-actions` at 15a239
 
 ## Order
 
-Three commits on `feature/thread-actions`, each reviewed and able to be reverted alone:
+Three parts on `feature/thread-actions`, each reviewed. They were planned to be reverted one by one. Repairs that came
+later (`c1eb148`, `2018dc7`) touch more than one of them, so that is no longer possible without work by hand:
 
 1. **1a**, answers keep their wording, in all of Deck. It works the same with Thread off.
 2. **1b**, Thread uses the saved wording.

@@ -23,7 +23,9 @@ It is off by default, and works on this computer only.
 
    Name `--checkout` again for up to three folders of the same project. With
    `--conversation` and the id of a Codex session you add what you and the lead wrote there.
-   The session has to run in the first folder.
+   The session has to run in the first folder. It has to be a session of Codex 0.178 to
+   0.180 that was started in a terminal and is no fork. Thread says so on the first check
+   if it cannot read one. Everything else works without a conversation.
 
    Adding a name again replaces what it reads. The command first lists what would go with
    that, such as an earlier session and what you said about it.
@@ -33,6 +35,13 @@ It is off by default, and works on this computer only.
    ```sh
    hdeck thread
    ```
+
+   This opens a window of Chrome or a similar browser if there is one. Otherwise, and with
+   `--default-browser`, the system opens a small `.html` file, so your browser has to be
+   the program that opens such files.
+
+There is room for twelve projects. Each one gets its own color and sign, and keeps them
+for as long as it is there.
 
 `hdeck thread list` shows what was added. `hdeck thread remove Garden` stops reading a
 project and deletes what was kept about it. `--all` does so for everything.
@@ -126,6 +135,10 @@ can be off. `hdeck thread remove` deletes at once.
 
 All of it is in `~/.harness/thread`, which only your account can open. `thread.dir` in the
 config names another folder.
+
+What you agreed to holds for these very folders on this computer. On a new computer, or after
+you clone a project again, copying `~/.harness/thread` is not enough. Add the projects again
+there. What you said in Thread does not move along.
 
 ## How it is protected
 

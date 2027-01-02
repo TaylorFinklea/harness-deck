@@ -254,7 +254,10 @@ directory:
 ```
 
 A harness reads `responses.json` from the run directory (e.g. in a session-start
-hook) to pick up the user's answers, keyed by interactive-block `id`.
+hook) to pick up the user's answers, keyed by interactive-block `id`. Ignore the
+file unless its `project` and `run` are your report's: otherwise it came with a copied folder,
+or with a report that was there before. Deck does the same, asks the user again,
+and then keeps the other file as `responses.json.other-<time>`.
 
 ### What an answer was given to: `asked`
 
@@ -266,7 +269,7 @@ does that and adds `counts` to each answer:
 |---|---|
 | `yes` | The answer is for what the report asks now. |
 | `other-words` | You changed the question after it was answered. Don't act on it. |
-| `not-known` | There is no `asked`, and the file of a report that awaits review was written after the answer. Or two questions share the `id`. Don't act on it. |
+| `not-known` | There is no `asked`, and the file of a report that awaits review was written after the answer. Or two questions share the `id`, or the answer names another question in `block`. Don't act on it. |
 | `not-asked` | The report has no such question now. |
 
 After `other-words` and `not-known`, a report that is `awaiting-review` asks the

@@ -4,6 +4,8 @@
 package store
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"io/fs"
@@ -214,7 +216,8 @@ func (s *Store) scanProjects(enabled []projects.Project, copies *[]ReportCopy) {
 		})
 	}
 
-	collect(config.Expand(s.cfg.CentralDir), "central")
+	// The separator at the end opens the folder that a link stands for, and keeps the paths as configured.
+	collect(config.Expand(s.cfg.CentralDir)+string(filepath.Separator), "central")
 	for _, p := range enabled {
 		if !p.Enabled {
 			continue
@@ -334,7 +337,21 @@ func (s *Store) Get(project, run string) (*manifest.Report, Entry, error) {
 		}
 		rep.Project = found.Project
 	}
+	if err == nil {
+		if p, r := names(rep, found.Dir); p != project || r != run {
+			return nil, *found, ErrReplaced
+		}
+	}
 	return rep, *found, err
+}
+
+// ErrReplaced says that the folder of a listed report holds another one by now. The next scan
+// lists that.
+var ErrReplaced = errors.New("another report took its place")
+
+// names is how Deck lists a report, also if it does not name itself.
+func names(rep *manifest.Report, dir string) (project, run string) {
+	return cmp.Or(rep.Project, "(unknown)"), cmp.Or(rep.ID, filepath.Base(dir))
 }
 
 func readManifest(path, source string) ([]byte, error) {
@@ -381,13 +398,17 @@ func loadEntry(path, source string) (Entry, string, error) {
 	e.RespModTime = respModTime(e.Dir)
 	// OpenAsks is the count of interactive blocks that are open by
 	// respond's rule — the "needs you" signal for the inbox. A corrupt
-	// responses.json can't tell us what was answered, so every ask counts
-	// as open — but the problem is reported, not swallowed.
+	// responses.json can't tell us what was answered, so every ask of a report
+	// that still waits counts as open — but the problem is reported, not swallowed.
+	e.Project, e.Run = names(rep, e.Dir)
 	warn := ""
-	answers, aerr := respond.Load(e.Dir)
+	answers, aerr := respond.LoadFor(e.Dir, e.Project, e.Run)
 	if aerr != nil {
-		answers, e.AnswersUnreadable = respond.File{}, true
+		e.AnswersUnreadable = true
 		warn = filepath.Join(e.Dir, respond.FileName) + ": " + aerr.Error()
+	}
+	if answers.Other {
+		warn = filepath.Join(e.Dir, respond.FileName) + ": these are the answers to another report, so they do not count for this one"
 	}
 	for _, b := range rep.Blocks {
 		if !manifest.InteractiveTypes[b.Type] {
@@ -412,12 +433,6 @@ func loadEntry(path, source string) (Entry, string, error) {
 	if e.Status == "draft" {
 		e.OpenAsks = 0
 	}
-	if e.Project == "" {
-		e.Project = "(unknown)"
-	}
-	if e.Run == "" {
-		e.Run = filepath.Base(e.Dir)
-	}
 	return e, warn, nil
 }
 
@@ -434,7 +449,7 @@ func dirEntryModTime(d fs.DirEntry) time.Time {
 // respModTime returns the mtime of a run directory's responses.json, or the
 // zero time if it is absent (matching how loadEntry records "no answers yet").
 func respModTime(dir string) time.Time {
-	if fi, err := os.Stat(filepath.Join(dir, "responses.json")); err == nil {
+	if fi, err := os.Lstat(filepath.Join(dir, "responses.json")); err == nil {
 		return fi.ModTime()
 	}
 	return time.Time{}

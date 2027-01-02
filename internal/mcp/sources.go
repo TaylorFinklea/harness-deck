@@ -202,7 +202,7 @@ func loadAnswers(dir, project, run string) (respond.File, error) {
 	}
 	// A missing file is an empty response set. Saved answers need both
 	// identity fields, even when the old manifest has been removed.
-	if len(file.Responses) > 0 || file.Project != "" || file.Run != "" {
+	if file.Elsewhere(project, run) {
 		if err := checkIdentity(filepath.Join(dir, respond.FileName), file.Project, file.Run, project, run); err != nil {
 			return respond.File{}, err
 		}

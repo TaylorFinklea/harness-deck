@@ -45,6 +45,7 @@
 
      Tracked in closure (not DOM) so re-renders don't lose it. */
   var activeItemIdx = 0;
+  var shown = performance.now();
 
   // items returns the navigable slots for a panel. For a text-mode ask
   // (input + single submit button) the input is slot 0 and the button
@@ -72,23 +73,41 @@
       if (e.tagName === 'INPUT') e.classList.toggle('hd-item-active', on);
       else e.classList.toggle('hd-btn-active', on);
     });
+    // Enter would press a button that kept the focus, and not the highlighted one.
+    var own = document.activeElement;
+    if (own && own.matches('.hd-respond') && own !== els[idx]) own.blur();
   }
 
-  function setFocus(panel) {
+  // release takes the focus from everything outside a question. Keys would still go to a
+  // button or a field that kept it, and not to the question that is highlighted.
+  function release(panel) {
+    var own = document.activeElement;
+    if (own && own !== document.body && !own.closest('#vim-prompt, [role="dialog"]') && !(panel && panel.contains(own))) own.blur();
+  }
+
+  function arm(panel) {
     document.querySelectorAll('.panel.ask-focused').forEach(function (p) {
       p.classList.remove('ask-focused');
     });
     document.querySelectorAll('.hd-btn-active').forEach(function (b) {
       b.classList.remove('hd-btn-active');
     });
+    document.querySelectorAll('.hd-item-active').forEach(function (b) {
+      b.classList.remove('hd-item-active');
+    });
+    release(panel);
     if (!panel) return;
     panel.classList.add('ask-focused');
     // Reset the highlighted slot to the first whenever the focused
     // panel changes. For a text-mode ask the first slot is the input
     // itself, so the natural next action is `i` (or `Enter`) to start
     // typing. For other modes it's option 1.
-    activeItemIdx = 0;
-    setActiveItem(panel, 0);
+    setActiveItem(panel, Math.max(0, items(panel).indexOf(document.activeElement)));
+  }
+
+  function setFocus(panel) {
+    arm(panel);
+    if (!panel) return;
     // Scroll the focused panel into view without yanking the page if
     // it's already on-screen. Match the actual sticky chrome height,
     // including wrapped actions on phones.
@@ -102,6 +121,79 @@
   function focusedPanel() {
     return document.querySelector('.panel.ask-focused');
   }
+
+  // viewport is the part of the page that is shown, which is smaller if it is zoomed in.
+  function viewport() {
+    return window.visualViewport || { offsetLeft: 0, offsetTop: 0, width: window.innerWidth, height: window.innerHeight, scale: 1 };
+  }
+
+  // between gives the top and the end of what the header and the status bar leave free of it.
+  function between() {
+    var bar = document.getElementById('status'), view = viewport(), end = view.offsetTop + view.height;
+    return [Math.max(HDDom.chromeHeight(), view.offsetTop), bar ? Math.min(bar.getBoundingClientRect().top, end) : end];
+  }
+
+  // seen says if all of a control is in view, or at least its middle: not under the header or
+  // the status bar, and not outside a page that is zoomed in.
+  function seen(el, middle) {
+    el = el.closest('label') || el;
+    var box = el.getBoundingClientRect(), x = (box.left + box.right) / 2, y = (box.top + box.bottom) / 2;
+    var view = viewport(), dx = middle ? 0 : box.width / 2 - 1, dy = middle ? 0 : box.height / 2 - 1;
+    return [[x - dx, y], [x + dx, y], [x, y - dy], [x, y + dy]].every(function (at) {
+      var inside = at[0] >= view.offsetLeft && at[0] <= view.offsetLeft + view.width &&
+        at[1] >= view.offsetTop && at[1] <= view.offsetTop + view.height;
+      var hit = inside && document.elementFromPoint(at[0], at[1]);
+      return !!hit && el.contains(hit);
+    });
+  }
+
+  // goOn gives the keys to another question if theirs is answered, or if nothing of it is in
+  // view and it has no focus. That key answers nothing yet.
+  function goOn() {
+    var own = focusedPanel(), open = unansweredBlocks();
+    if (!own || !open.length) return false;
+    var done = open.indexOf(own) < 0, place = own.getBoundingClientRect(), free = between();
+    if (!done && (own.contains(document.activeElement) || (place.bottom > free[0] && place.top < free[1]))) return false;
+    var other = open.filter(function (panel) {
+      return Array.from(panel.querySelectorAll('.hd-respond, .hd-check, .ask-text-input')).some(function (e) { return seen(e); });
+    })[0];
+    if (other) arm(other);
+    else if (done) moveFocus(1);
+    return !!other || done;
+  }
+
+  // mayPress is asked before a key presses a control. What is not in view is not pressed: the
+  // page goes there, and the next key answers. A page that was just loaded takes none: it
+  // loads anew after an answer, and nobody has read the next question.
+  var tooLarge = null; // a control that does not fit, so its middle has to do
+  function mayPress(el) {
+    if (performance.now() - shown < 400) return false;
+    if (seen(el) || (el === tooLarge && seen(el, true))) return true;
+    var own = el.closest('.panel'), free = between();
+    if (own !== focusedPanel()) arm(own);
+    var face = el.closest('label') || el, box = face.getBoundingClientRect();
+    window.scrollBy({ top: (box.top + box.bottom - free[0] - free[1]) / 2, behavior: 'auto' });
+    if (!seen(el) && viewport().scale > 1) face.scrollIntoView({ block: 'center', inline: 'center' });
+    tooLarge = seen(el) ? null : el;
+    return false;
+  }
+
+  // A click without a pointer comes from a key: from one of the keys below, or from Enter or
+  // Space on a button that has the focus, or from a screen reader. So all of them pass here.
+  document.addEventListener('click', function (e) {
+    var btn = e.detail === 0 && e.target.closest && e.target.closest('.hd-respond');
+    if (!btn) return;
+    if (!mayPress(btn)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
+    // Brief visual confirmation. The respond handler reloads on
+    // success, so this flash is mostly seen on slow networks or when
+    // the action errors out.
+    btn.classList.add('hd-btn-firing');
+    setTimeout(function () { btn.classList.remove('hd-btn-firing'); }, 200);
+  }, true);
 
   function moveFocus(dir) {
     var asks = unansweredBlocks();
@@ -117,16 +209,6 @@
     setFocus(next);
   }
 
-  function clickButton(_panel, btn) {
-    if (!btn) return;
-    // Brief visual confirmation. The respond handler reloads on
-    // success, so this flash is mostly seen on slow networks or when
-    // the action errors out.
-    btn.classList.add('hd-btn-firing');
-    setTimeout(function () { btn.classList.remove('hd-btn-firing'); }, 200);
-    btn.click();
-  }
-
   // isMultiPanel returns true when the focused panel is a multi-select ask
   // (has .hd-check checkboxes — distinct from choice/yesno/text panels).
   function isMultiPanel(p) {
@@ -138,6 +220,7 @@
     if (!p) return false;
     var checks = Array.prototype.slice.call(p.querySelectorAll('.hd-check'));
     if (n < 1 || n > checks.length) return false;
+    if (!mayPress(checks[n - 1])) return true;
     if (!checks[n - 1].disabled) checks[n - 1].checked = !checks[n - 1].checked; // not while it is saved
     return true;
   }
@@ -153,62 +236,55 @@
     }
     var btns = buttons(p);
     if (n < 1 || n > btns.length) return false;
-    clickButton(p, btns[n - 1]);
+    btns[n - 1].click();
     return true;
   }
 
-  // pickByMatch finds the first response button whose data-value or
-  // text content matches one of `vals` (case-insensitive substring
-  // match). Used by the y/n shortcuts, so nothing but its own words may
-  // ever be written into a button: with "not saved", `n` pressed approve.
-  function pickByMatch(vals) {
+  // pickByValue clicks the one button that records exactly one of `vals`. Used by y and n,
+  // which must never guess: in "Yes, deploy now" there is a "no" as well.
+  function pickByValue(vals) {
     var p = focusedPanel();
     if (!p) return false;
-    var btns = buttons(p);
-    for (var v = 0; v < vals.length; v++) {
-      var needle = vals[v].toLowerCase();
-      for (var i = 0; i < btns.length; i++) {
-        var dv = (btns[i].dataset.value || '').toLowerCase();
-        var tx = (btns[i].textContent || '').toLowerCase();
-        if (dv === needle || dv.indexOf(needle) === 0 || tx.indexOf(needle) >= 0) {
-          clickButton(p, btns[i]);
-          return true;
-        }
-      }
-    }
-    return false;
+    var hits = buttons(p).filter(function (b) { return vals.indexOf((b.dataset.value || '').trim().toLowerCase()) >= 0; });
+    if (hits.length !== 1) return false;
+    hits[0].click();
+    return true;
   }
 
-  // submitFocused — Enter behavior. Four paths:
+  // submitFocused — Enter outside a field. Three paths:
   //   0. Multi panel:                               click the [data-multi] submit button.
-  //   1. Input is currently focused (INSERT mode):  submit the value.
-  //   2. Highlighted slot is the input (NORMAL):    focus the input,
+  //   1. Highlighted slot is the input (NORMAL):    focus the input,
   //      enter INSERT — symmetric to `i`.
-  //   3. Highlighted slot is a button:              click it.
+  //   2. Highlighted slot is a button:              click it.
   function submitFocused() {
     var p = focusedPanel();
     if (!p) return;
     // Multi-select: Enter always fires the submit button, regardless of slot.
     if (isMultiPanel(p)) {
       var multiBtn = p.querySelector('.hd-respond[data-multi]');
-      if (multiBtn) clickButton(p, multiBtn);
-      return;
-    }
-    var inp = input(p);
-    if (inp && document.activeElement === inp) {
-      var submitBtn = p.querySelector('.hd-respond[data-input]');
-      if (submitBtn) clickButton(p, submitBtn);
+      if (multiBtn) multiBtn.click();
       return;
     }
     var els = items(p);
     if (!els.length) return;
     var el = els[activeItemIdx] || els[0];
     if (el.tagName === 'INPUT') {
+      if (!mayPress(el)) return;
       el.focus();
       el.select();
       return;
     }
-    clickButton(p, el);
+    el.click();
+  }
+
+  // step moves the highlight.
+  function step(dir) {
+    var p = focusedPanel();
+    if (!p || items(p).length < 2) return false;
+    setActiveItem(p, activeItemIdx + dir);
+    var own = document.activeElement; // Enter would still press this one
+    if (own && own !== items(p)[activeItemIdx] && own.matches('button, a[href], summary')) own.blur();
+    return true;
   }
 
   function focusInput() {
@@ -234,7 +310,31 @@
   }
 
   document.addEventListener('keydown', function (e) {
-    if (e.isComposing || HDDialog.isOpen() || inIgnoredTarget(e)) return;
+    if (e.isComposing || e.keyCode === 229 || HDDialog.isOpen()) return; // 229: Safari, for a word that is confirmed
+    // A key that is held down answers once.
+    if (e.repeat && (focusedPanel() || e.target.matches('.hd-respond')) &&
+        (e.key === 'Enter' || (/^[yn1-9]$/.test(e.key) && !HDDom.shortcutTarget(e.target, e.key)))) {
+      e.preventDefault();
+      return;
+    }
+    if (e.key === ' ' && e.target.matches('.hd-check') && !mayPress(e.target)) {
+      e.preventDefault();
+      return;
+    }
+    var plain = !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey;
+    // Tab out of a written note stays with its question, so that Y answers that one and sends
+    // the note. The next Tab goes on.
+    if (plain && e.key === 'Tab' && e.target.matches('.hd-note') && e.target.value.trim()) {
+      e.preventDefault();
+      e.target.blur();
+      return;
+    }
+    if (plain && e.key === 'Enter' && e.target.matches('.ask-text-input')) {
+      e.preventDefault();
+      e.target.closest('.panel').querySelector('.hd-respond[data-input]').click();
+      return;
+    }
+    if (inIgnoredTarget(e)) return;
     if (e.key !== 'Escape' && HDDom.shortcutTarget(e.target, e.key)) return;
     // Esc always passes through the mode-check so it can clear the
     // ask-focused highlight (and blur a focused input as a fallback).
@@ -244,6 +344,11 @@
 
     // Allow modifier-only keystrokes (Cmd+R, etc.) to pass through.
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'n' && window.VimNav && VimNav.searching && VimNav.searching()) return; // next match
+    if (/^(Enter|[yn1-9])$/.test(e.key) && goOn()) {
+      e.preventDefault();
+      return;
+    }
 
     switch (e.key) {
       case 'Enter':
@@ -255,22 +360,12 @@
         e.preventDefault();
         return;
       }
-      case 'h': {
-        var p = focusedPanel();
-        if (p && items(p).length > 1) {
-          setActiveItem(p, activeItemIdx - 1);
-          e.preventDefault();
-        }
+      case 'h':
+        if (step(-1)) e.preventDefault();
         return;
-      }
-      case 'l': {
-        var p2 = focusedPanel();
-        if (p2 && items(p2).length > 1) {
-          setActiveItem(p2, activeItemIdx + 1);
-          e.preventDefault();
-        }
+      case 'l':
+        if (step(1)) e.preventDefault();
         return;
-      }
       case 'Escape': {
         // Two-stage Esc:
         //   1. INSERT (input focused)  → blur the input, leave the ask
@@ -284,14 +379,7 @@
           // Don't clear ask-focused — first Esc just exits INSERT.
           return;
         }
-        var cur = focusedPanel();
-        if (cur) cur.classList.remove('ask-focused');
-        document.querySelectorAll('.hd-btn-active').forEach(function (b) {
-          b.classList.remove('hd-btn-active');
-        });
-        document.querySelectorAll('.hd-item-active').forEach(function (b) {
-          b.classList.remove('hd-item-active');
-        });
+        arm(null);
         return;
       }
       case 'i':
@@ -310,13 +398,13 @@
       case 'y': {
         var yp = focusedPanel();
         if (yp && isMultiPanel(yp)) return; // digits/y/n don't auto-submit multi
-        if (pickByMatch(['yes', 'approve'])) e.preventDefault();
+        if (pickByValue(['yes', 'approved'])) e.preventDefault();
         return;
       }
       case 'n': {
         var np = focusedPanel();
         if (np && isMultiPanel(np)) return; // digits/y/n don't auto-submit multi
-        if (pickByMatch(['no', 'changes'])) e.preventDefault();
+        if (pickByValue(['no', 'changes-requested'])) e.preventDefault();
         return;
       }
     }
@@ -345,21 +433,84 @@
     if (t.dataset.placeholderBlur) t.placeholder = t.dataset.placeholderBlur;
   });
 
-  // Clicking an open-asks banner link also sets focus on the linked
-  // ask (in addition to scrolling to it via the # anchor).
+  // The keys follow the owner: they answer the question that was clicked, that has the focus, or
+  // that a search or a jump went to. Safari focuses no button on a click, so clicks count too.
+  function follow(e) {
+    var panel = e.target.closest && e.target.closest('.panel');
+    if (!panel || !panel.querySelector('.ask-controls')) return;
+    if (panel !== focusedPanel()) arm(panel);
+    release(panel);
+    var slot = items(panel).indexOf(e.target.closest('.hd-respond, .ask-text-input'));
+    if (slot >= 0) setActiveItem(panel, slot);
+  }
+  ['click', 'focusin', 'vim:goto'].forEach(function (name) { document.addEventListener(name, follow); });
+
+  // A link to a question, in the open-asks banner or the contents, gives it the keys. At one that
+  // is answered no question has them, because Y would answer another one than the owner went to.
+  // The browser scrolls there by itself, and so knows where Back has to return to.
   document.addEventListener('click', function (e) {
-    var a = e.target.closest && e.target.closest('.open-asks-list a');
-    if (!a) return;
-    var anchor = (a.getAttribute('href') || '').replace(/^#/, '');
-    if (!anchor) return;
-    var panel = document.getElementById(anchor);
-    if (panel) setFocus(panel);
+    var a = e.target.closest && e.target.closest('a[href^="#"]');
+    if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; // this page stays where it is
+    var panel = questionAt(a.getAttribute('href'));
+    if (panel !== undefined) arm(panel);
   });
+
+  var block = new URLSearchParams(location.search).get('block');
+  function questionOf(id) {
+    return unansweredBlocks().filter(function (panel) { return panel.dataset.blockId === id; })[0] || null;
+  }
+
+  // questionAt gives the question at a place on the page, null if it is answered, and undefined
+  // if that place is no question.
+  function questionAt(hash) {
+    var panel = document.getElementById(hash.slice(1));
+    if (!panel || !panel.matches('.panel[data-block-id]')) return undefined;
+    return panel.querySelector('.ask-controls') ? panel : null;
+  }
+
+  // Back and Forward go to a question as a link does. Back at the address without one, the keys
+  // go to the question that a notification opened, or to none.
+  function atHash() {
+    var panel = location.hash ? questionAt(location.hash) : questionOf(block);
+    if (panel === undefined) return;
+    if (panel !== focusedPanel()) arm(panel);
+    release(panel);
+  }
+  window.addEventListener('hashchange', atHash);
+
+  // respond.js loads the page anew after an answer, and live.js when the report changed. The
+  // browser leaves the page where it was. After an answer the first open question has the keys,
+  // whatever the address says. After a change they stay with their question if it says the same
+  // as before.
+  var KEPT = 'hd-question';
+  window.HDReload = function (answered) {
+    if (!answered && document.querySelector('.hd-respond:disabled')) return; // an answer is on its way
+    var panel = focusedPanel();
+    try {
+      sessionStorage.setItem(KEPT, JSON.stringify([location.href, panel && panel.dataset.blockId, panel && panel.dataset.asked, activeItemIdx, !!answered]));
+    } catch (err) { /* then the first question has the keys */ }
+    location.reload();
+  };
+  function kept() {
+    try {
+      var was = JSON.parse(sessionStorage.getItem(KEPT));
+      sessionStorage.removeItem(KEPT);
+      // If that load failed, it says nothing of a page that is opened later, also by the same link.
+      var how = performance.getEntriesByType('navigation')[0];
+      return was && was[0] === location.href && how && how.type === 'reload' ? was : null;
+    } catch (err) { return null; }
+  }
 
   // Notification links use the stable block ID. Never arm a different
   // question if the requested block has been answered or removed.
-  var block = new URLSearchParams(location.search).get('block');
-  if (!location.hash && block !== null) {
+  var was = kept();
+  if (was && !was[4]) {
+    var same = questionOf(was[1]);
+    if (same && same.dataset.asked === was[2]) {
+      arm(same);
+      setActiveItem(same, was[3]);
+    }
+  } else if (!was && !location.hash && block !== null) {
     var target = Array.from(document.querySelectorAll('#content > .panel[data-block-id]'))
       .find(function (panel) { return panel.dataset.blockId === block; });
     if (target) {
@@ -368,8 +519,10 @@
       target.scrollIntoView({ block: 'start' });
       if (target.querySelector('.ask-controls')) setFocus(target);
     }
-  } else if (!location.hash) {
+  } else if (was || !location.hash) {
     var asks = unansweredBlocks();
-    if (asks.length) setFocus(asks[0]);
+    if (asks.length) (was ? arm : setFocus)(asks[0]); // after an answer the page stays where it is
+  } else {
+    atHash();
   }
 })();

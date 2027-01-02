@@ -265,6 +265,7 @@ func (a *App) Add(e Enrollment) error {
 			st.Projects[i] = p
 		} else {
 			st.Projects = append(st.Projects, p)
+			st.color()
 		}
 		return a.put(f, st, now)
 	})
@@ -272,7 +273,7 @@ func (a *App) Add(e Enrollment) error {
 
 // carry keeps the history of every source that is still named.
 func (p *Project) carry(old *Project) {
-	p.Aged, p.Records, p.Acts = old.Aged, old.Records, old.Acts
+	p.Color, p.Aged, p.Records, p.Acts = old.Color, old.Aged, old.Records, old.Acts
 	for n, s := range p.Sources {
 		if was := old.source(s.ID); was != nil {
 			was.Label, was.Enrolled = s.Label, s.Enrolled
@@ -405,7 +406,7 @@ func (a *App) Refresh(ctx context.Context) error {
 		return errNone
 	}
 	if !now.After(st.Refreshed) {
-		return refusal("the last check has the time " + st.Refreshed.In(now.Location()).Format("Jan 2 2006, 3:04 PM") + ", and the clock of this Mac is not past that, so nothing was read. Look at the clock. If it was wrong at the last check, hdeck thread remove --all starts again, and deletes what you said")
+		return refusal("the last check has the time " + st.Refreshed.In(now.Location()).Format("Jan 2 2006, 3:04 PM") + ", and the clock of this computer is not past that, so nothing was read. Look at the clock. If it was wrong at the last check, hdeck thread remove --all starts again, and deletes what you said")
 	}
 	if err := a.with(func(f *folder, now *State) error {
 		now.keepApart(a.CentralDir)

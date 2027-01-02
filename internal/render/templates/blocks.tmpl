@@ -175,7 +175,9 @@
 {{template "panel-head" .}}
 <div class="panel-body">
 <div class="ask-prompt">{{md .Body.Prompt}}</div>
-{{if not .Open -}}
+{{if and (not .Open) (not .Answer) -}}
+<div class="ask-answered">closed · {{.Doubt}}</div>
+{{- else if not .Open -}}
 <div class="ask-answered">▸ answered <b>{{.Answer.Value}}</b>{{with .Answer.Note}} <span class="ask-note">— {{.}}</span>{{end}}{{with .Answer.At}} · {{.}}{{end}}{{with .Doubt}} · {{.}}{{end}}</div>
 {{template "ask-then" .}}
 {{- else -}}
@@ -206,7 +208,9 @@
 <div class="b"><h4><span class="tag">{{.Body.B.Tag}}</span> {{.Body.B.Title}}</h4><ul>{{range .Body.B.Items}}<li class="{{.Kind}}">{{.Text}}</li>{{end}}</ul></div>
 </div>
 <div class="panel-body">
-{{if not .Open -}}
+{{if and (not .Open) (not .Answer) -}}
+<div class="ask-answered">closed · {{.Doubt}}</div>
+{{- else if not .Open -}}
 <div class="ask-answered">▸ decided <b>{{.Answer.Value}}</b>{{with .Answer.Note}} <span class="ask-note">— {{.}}</span>{{end}}{{with .Answer.At}} · {{.}}{{end}}{{with .Doubt}} · {{.}}{{end}}</div>
 {{template "ask-then" .}}
 {{- else -}}
@@ -227,7 +231,9 @@
 {{template "panel-head" .}}
 <div class="panel-body">
 {{with .Body.Prompt}}<div class="ask-prompt">{{md .}}</div>{{end}}
-{{if not .Open -}}
+{{if and (not .Open) (not .Answer) -}}
+<div class="ask-answered">closed · {{.Doubt}}</div>
+{{- else if not .Open -}}
 <div class="ask-answered">▸ <b>{{.Answer.Value}}</b>{{with .Answer.Note}} <span class="ask-note">— {{.}}</span>{{end}}{{with .Answer.At}} · {{.}}{{end}}{{with .Doubt}} · {{.}}{{end}}</div>
 {{template "ask-then" .}}
 {{- else -}}

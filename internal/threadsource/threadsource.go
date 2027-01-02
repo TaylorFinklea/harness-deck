@@ -113,7 +113,7 @@ var (
 	errRead     = errors.New("the conversation could not be read")
 	errChanged  = errors.New("the conversation was replaced or rewritten while it was read")
 	errMetadata = errors.New("the conversation does not start with valid metadata")
-	errForm     = errors.New("the conversation is not in the supported form")
+	ErrForm     = errors.New("the conversation is not in the supported form")
 	errIdentity = errors.New("the conversation does not match the grant")
 )
 
@@ -407,6 +407,9 @@ func (s *scan) record(line []byte, first bool) error {
 	return nil
 }
 
+// Versions names for people what versions accepts.
+const Versions = "0.178 to 0.180"
+
 var versions = regexp.MustCompile(`^0\.(?:178|179|180)\.\d+$`)
 
 // metadata holds for every such record, because a fork carries the metadata of
@@ -431,7 +434,7 @@ func (s *scan) metadata(payload []byte) error {
 	}
 	if m.Source != "cli" || m.ThreadSource != nil && m.ThreadSource != "user" || m.HistoryMode != "paginated" ||
 		m.ForkedFrom != nil || m.Parent != nil || m.Base != nil || !versions.MatchString(m.Version) {
-		return errForm
+		return ErrForm
 	}
 	return nil
 }

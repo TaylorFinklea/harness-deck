@@ -162,8 +162,9 @@ func (s *Server) currentAskDigests(previous map[nativeTarget]bool) (map[string]a
 	digests := map[string]askDigest{}
 	entries := map[string]store.Entry{}
 	for _, e := range s.store.Entries() {
-		seedNative := s.native != nil && e.AnswersUnreadable && e.Status == "awaiting-review"
-		if (e.OpenAsks == 0 && !seedNative) || e.Archived {
+		// What cannot be read says nothing of what is open, also in a finished report. A draft
+		// asks nothing yet.
+		if (e.OpenAsks == 0 && (!e.AnswersUnreadable || e.Status == "draft")) || e.Archived {
 			observed[e.Dir] = true
 			continue
 		}
@@ -173,7 +174,7 @@ func (s *Server) currentAskDigests(previous map[nativeTarget]bool) (map[string]a
 			log.Printf("harness-deck: ask digest skip %s: %v", key, err)
 			continue
 		}
-		answers, answerErr := respond.Load(e.Dir)
+		answers, answerErr := respond.LoadFor(e.Dir, e.Project, e.Run)
 		if e.AnswersUnreadable = answerErr != nil; e.AnswersUnreadable {
 			answers = respond.File{} // a part of it says nothing
 		}
@@ -218,7 +219,7 @@ func (s *Server) currentAskDigests(previous map[nativeTarget]bool) (map[string]a
 				}
 			}
 		}
-		if e.OpenAsks == 0 {
+		if e.OpenAsks == 0 && answerErr == nil {
 			continue
 		}
 		entries[key] = e

@@ -78,6 +78,10 @@ A custom bind, TLS or public URL starts in **Existing configuration** and
 `hdeck open` finds the independent console. See [network modes](HOSTS.md)
 before changing access.
 
+A report that awaits review can ask something again that you answered before. That
+is so if it was written since your answer, or if two of its questions share an id,
+because then an older answer does not say what it was given to.
+
 ## Roll back if needed
 
 Stop the new service and save a second backup of the current data. Check
@@ -95,10 +99,23 @@ when you mean to discard later changes. Preserve this computer's private
 Tailscale state. Never share it across hosts. A changed identity breaks
 existing pins. Stop the foreground process before restarting the service.
 
-A release that does not keep the question with each answer (`asked` in
-`responses.json`) drops it from a file when it records an answer there. After
-you upgrade again, a report that still awaits review and was written since then
-asks those questions once more. Nothing else is lost.
+Releases before v0.4.0 do not keep the question with each answer (`asked` in
+`responses.json`). Mind this before you answer anything with one of them:
+
+- They show an answer as valid also if its question has changed since. An
+  approval of "Approve staging?" then stands under "Approve production?".
+- They drop the saved questions from a file when they record an answer there.
+  After you upgrade again, a report that still awaits review and was written
+  since then asks those questions once more. In a report that is closed by then,
+  the old answer counts for the changed question.
+- They make `responses.json` readable for other accounts on this computer when
+  they record an answer, even if you had made it private. If that matters to you,
+  close the folder that holds your reports first, for example with
+  `chmod 700 ~/.harness`.
+
+So before you go back, answer or close every report that says an answer was
+given to other words. If you went back without that, look through the reports
+that you answered in the meantime, and do not rely on their older approvals.
 
 ## Packaging checks
 

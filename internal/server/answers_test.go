@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -381,6 +382,51 @@ func TestUnreadableAnswersAnnounceNothing(t *testing.T) {
 	}
 }
 
+// Nor does a finished report whose other questions were never answered.
+func TestUnreadableAnswersOfAFinishedReportAnnounceNothing(t *testing.T) {
+	s, dir, _ := peerFixture(t)
+	fired := 0
+	s.testNotifyFn = func() { fired++ }
+	writePrivate(t, filepath.Join(dir, "report.json"), []byte(strings.Replace(peerSample, "awaiting-review", "done", 1)))
+	if _, err := recordAnswer(dir, "org/p & q", "run #1", respond.Response{Block: "ok", Value: "approved"}); err != nil {
+		t.Fatal(err)
+	}
+	ws := s.tick(s.initWatchState())
+	path := filepath.Join(dir, respond.FileName)
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writePrivate(t, path, []byte("broken"))
+	for range askRetainTicks + 1 {
+		ws = s.tick(ws)
+	}
+	writePrivate(t, path, saved)
+	ws = s.tick(ws)
+	if s.tick(ws); fired != 0 {
+		t.Errorf("%d notifications for a finished report", fired)
+	}
+}
+
+// The questions of a draft are news once it is published, also if its answers could not be read.
+func TestDraftWithUnreadableAnswersIsAnnouncedOnceItAsks(t *testing.T) {
+	s, dir, _ := peerFixture(t)
+	fired := 0
+	s.testNotifyFn = func() { fired++ }
+	report, path := filepath.Join(dir, "report.json"), filepath.Join(dir, respond.FileName)
+	writePrivate(t, report, []byte(strings.Replace(peerSample, "awaiting-review", "draft", 1)))
+	writePrivate(t, path, []byte("broken"))
+	ws := s.tick(s.initWatchState())
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	writePrivate(t, report, []byte(peerSample))
+	ws = s.tick(ws)
+	if s.tick(ws); fired == 0 {
+		t.Error("nothing was announced")
+	}
+}
+
 // A start of Deck while the answers cannot be read does not announce what was open already,
 // neither to a browser nor to the phone. New words, or a question that is new, still are.
 func TestStartWithUnreadableAnswers(t *testing.T) {
@@ -553,5 +599,36 @@ func TestEarlierWordsAreText(t *testing.T) {
 	}
 	if got, err := url.PathUnescape(deckRun); err != nil || got != "/r/org/p & q/run #1" {
 		t.Fatal(got, err)
+	}
+}
+
+// A page can still be open when an agent puts another report in the place of the one it shows.
+// Its answer must not go there, nor push aside what was answered there.
+func TestAPageOfAReplacedReportCannotAnswerTheNewOne(t *testing.T) {
+	s := newAlertsServer(t)
+	dir := filepath.Join(s.cfg.CentralDir, "fixture")
+	report := func(run string) *manifest.Report {
+		body := `{"schema":"harness-deck/report@1","id":"` + run + `","project":"garden","harness":"codex","title":"t","status":"awaiting-review","created":"2026-05-18T18:39:50Z","blocks":[{"type":"approval","id":"ok","prompt":"Ship it?"}]}`
+		if err := errors.Join(os.MkdirAll(dir, 0o755), os.WriteFile(filepath.Join(dir, "report.json"), []byte(body), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+		rep, err := manifest.Parse([]byte(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}
+	rep := report("one")
+	s.store.Scan(nil)
+	report("two") // not scanned yet
+	if _, err := recordAnswer(dir, "garden", "two", respond.Response{Block: "ok", Value: "approved"}); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"block":"ok","value":"changes-requested","asked":"` + manifest.Asked(rep.Blocks[0]) + `"}`
+	if code, out := postJSON(t, s.Handler(), "/r/garden/one/respond", body); code != 409 {
+		t.Errorf("%d %s", code, out)
+	}
+	if f, err := respond.LoadFor(dir, "garden", "two"); err != nil || f.Other || f.Responses["ok"].Value != "approved" {
+		t.Errorf("%+v %v", f, err)
 	}
 }

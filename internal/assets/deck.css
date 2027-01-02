@@ -39,6 +39,7 @@
   border: 1px solid var(--tn-bg-highlight);
   cursor: pointer;
 }
+.ask-controls .hd-btn { max-width: 100%; overflow-wrap: anywhere; } /* a name without spaces */
 .hd-btn:hover:not(:disabled) { border-color: var(--tn-blue); color: var(--tn-cyan); }
 .hd-btn:disabled { opacity: 0.5; cursor: default; }
 .hd-btn.ok:hover:not(:disabled) { border-color: var(--tn-green); color: var(--tn-green); }
@@ -93,7 +94,7 @@
   flex-shrink: 0;
   cursor: pointer;
 }
-.hd-check-label { flex: 1; }
+.hd-check-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
 .ask-answered {
   font-size: 12px;

@@ -156,11 +156,6 @@ func peerReportText(rep *manifest.Report, answers respond.File) (string, []peerQ
 }
 
 func peerReportVersion(hostID string, e store.Entry, rep *manifest.Report, answers respond.File) string {
-	// A replaced manifest can leave a previous run's answers beside it.
-	// Don't disclose those answers or merge a new response into that file.
-	if (answers.Project != "" && answers.Project != e.Project) || (answers.Run != "" && answers.Run != e.Run) {
-		return ""
-	}
 	// The name changes whenever a phone is shown more of a question than before, so that an
 	// open page from then has to be loaded again.
 	return peerVersion(hostID, "report with pills", e.Project, e.Run, e.Dir, rep, answers)
@@ -172,7 +167,7 @@ func checkPeerAnswer(rep *manifest.Report, answers respond.File, answer respond.
 	// Parse is intentionally lenient. Never accept ambiguous block IDs,
 	// unknown modes or a values array on a single-answer question.
 	match, err := manifest.Question(rep, answer.Block)
-	if _, exists := answers.Responses[answer.Block]; exists && (err != nil || !answers.Open(rep, match)) {
+	if _, exists := answers.Responses[answer.Block]; (exists || answers.Other) && (err != nil || !answers.Open(rep, match)) {
 		return errPeerStale
 	}
 	if err != nil {
@@ -198,6 +193,10 @@ func checkPeerAnswer(rep *manifest.Report, answers respond.File, answer respond.
 func (s *Server) peerReport(w http.ResponseWriter, r *http.Request, hostID string) {
 	project, run := r.PathValue("project"), r.PathValue("run")
 	rep, entry, err := s.store.Get(project, run)
+	if err == store.ErrReplaced {
+		http.Error(w, errPeerStale.Error(), http.StatusConflict)
+		return
+	}
 	if err != nil {
 		http.Error(w, "report not found", http.StatusNotFound)
 		return
@@ -209,17 +208,13 @@ func (s *Server) peerReport(w http.ResponseWriter, r *http.Request, hostID strin
 	if r.Method != http.MethodPost {
 		var answers respond.File
 		if entry.ArchifyRoot == "" {
-			answers, err = respond.Load(entry.Dir)
+			answers, err = respond.LoadFor(entry.Dir, project, run)
 			if err != nil {
 				http.Error(w, "answers unavailable", http.StatusInternalServerError)
 				return
 			}
 		}
 		version := peerReportVersion(hostID, entry, rep, answers)
-		if version == "" {
-			http.Error(w, errPeerStale.Error(), http.StatusConflict)
-			return
-		}
 		body, questions := peerReportText(rep, answers)
 		writeJSONStatus(w, http.StatusOK, map[string]any{
 			"host_id": hostID, "version": version,

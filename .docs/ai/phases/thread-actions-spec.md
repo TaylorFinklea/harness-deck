@@ -42,7 +42,7 @@ What follows from it:
 - There is no documented way to take a message back. Before sending, Thread checks that the lead is running and its
   last turn has ended. If not, it offers Copy. If the lead gets busy in that moment, the message waits its turn.
 - The command shows the text in this Mac's process list for a moment. The build first tries Codex's app-server
-  connection over standard input instead (`thread/queue/add`, `internal/codexapp` is the precedent).
+  connection over standard input instead (`thread/queue/add`, a trial that is not on `main` had such a client in `internal/codexapp`).
 - Not tested: a real lead, any other Codex version, a session in a different account folder.
 
 ## Trust
@@ -150,5 +150,26 @@ This revision itself has not had a second review.
   link, and an answer sent from the page it opened, if that does not match any more.
 - **Unsaved words** are only in the page. The browser asks before they are lost. A reload does not bring them back,
   because browser storage outlives Harness Deck and another program could then answer on that port.
-- **Reports** are read only where they are saved in the project's folder. Reading Deck's own report folder would
-  widen what the owner agrees to, so it is their decision.
+- **Reports** were read only where they are saved in the project's folder. The owner has since decided to allow Deck's own
+  report folder as well, for the names that they give. `thread-answers-and-reports-spec.md` replaces this point.
+
+## Color, January 1, 2027
+
+The owner asked to see it in more projects, to live with it, and for more color and life, because it was "very mono".
+This replaces point 4 above as far as the restrained look goes. Projects first, linked timelines and the keyboard stay.
+
+- **A project is a thread with a color of its own.** Its tile, header, selected row, reading pane, filled button and
+  timeline all take their tones from that one color, so moving to another project changes the page. The name is always
+  next to it, and each color has its own sign. The color is saved with the project, because it is how you find it again.
+- **Kinds have other colors**: amber waits for you, violet is unclear. They also differ in shape.
+- **Linked records are joined by a drawn curve** from the record you came with. That is the one bold thing. It is drawn
+  once, and not at all with reduced motion.
+- **Twelve projects** in place of six, because there are twelve colors that can be told apart. The saved file may be
+  8 MiB in place of 4.
+- **No conversation is no gap.** Leaving it out is the owner's choice. With more projects nearly each of them had a gap
+  mark for that, which hid the real ones. **What is read** still says so.
+
+The other model family reviewed it in two rounds. Adopted: the curve keeps the record you came with after that is closed,
+it follows rows that move while you write, lighter gray words on colored rows, a visible focus ring on filled buttons,
+the project list and the filters keep what you chose in sight, and the saved color. Rejected: linked records for
+addresses saved by an older build, because every start has a new port and a one-time opening page, so none can be opened.

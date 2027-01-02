@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/TaylorFinklea/harness-deck/internal/checkoutsource"
 )
 
 // What was read of each source, and what is known to be missing.
@@ -84,6 +86,9 @@ func (s *Source) partly() (text, short string) {
 	}
 	if s.Kind == deckReports {
 		return "some reports may be missing", "Report gaps"
+	}
+	if _, ok := note(checkoutsource.FromGit); ok {
+		return "some commits not read", "Commit gaps"
 	}
 	return "some entries may be missing", "Board gaps"
 }

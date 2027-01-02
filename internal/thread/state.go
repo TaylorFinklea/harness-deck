@@ -39,7 +39,7 @@ const Schema = "harness-deck/thread@1"
 const (
 	keep        = 7 * 24 * time.Hour // how long text stays that is on no list any more
 	unread      = 8 * keep           // and what still was, while nothing was read again
-	maxProjects = 6
+	maxProjects = 12
 	maxRoots    = 3
 	maxRecords  = 150 // from one source
 )
@@ -72,6 +72,7 @@ type State struct {
 type Project struct {
 	ID      string    `json:"id"`
 	Name    string    `json:"name"`
+	Color   int       `json:"color"`   // of the page, its own for as long as it is here
 	Allowed time.Time `json:"allowed"` // when its owner agreed to all that is read here
 	Sources []*Source `json:"sources"`
 	Records []*Record `json:"records"`
@@ -401,7 +402,23 @@ func (f *folder) load() (*State, error) {
 	if dec.Decode(st) != nil || dec.Decode(new(any)) != io.EOF || !st.sound() {
 		return nil, errState
 	}
+	st.color()
 	return st, nil
+}
+
+// color gives each project that has the color of an earlier one the first that is free.
+func (st *State) color() {
+	used := map[int]bool{}
+	for _, p := range st.Projects {
+		used[p.Color] = true
+	}
+	for i, p := range st.Projects {
+		if slices.ContainsFunc(st.Projects[:i], func(o *Project) bool { return o.Color == p.Color }) {
+			for p.Color = 0; used[p.Color]; p.Color++ {
+			}
+			used[p.Color] = true
+		}
+	}
 }
 
 // sound checks what the rest of this package relies on.
@@ -412,7 +429,7 @@ func (st *State) sound() bool {
 	ids, numbers := map[string]bool{}, map[int]bool{}
 	once := func(id string) bool { ok := id != "" && !ids[id]; ids[id] = true; return ok }
 	for _, p := range st.Projects {
-		if p == nil || !once(p.ID) || p.Name == "" || p.Allowed.IsZero() || len(p.Sources) == 0 {
+		if p == nil || !once(p.ID) || p.Name == "" || p.Color < 0 || p.Color >= maxProjects || p.Allowed.IsZero() || len(p.Sources) == 0 {
 			return false
 		}
 		for n, s := range p.Sources {
@@ -509,6 +526,13 @@ func (e Enrollment) enroll(host, home string) (*Project, error) {
 		})
 	}
 	if path := e.Conversation; path != "" {
+		// The reader follows no link, so the file is kept under the real home folder.
+		if real, err := filepath.EvalSymlinks(home); err == nil && real != home {
+			if rel, below := strings.CutPrefix(path, strings.TrimSuffix(home, "/")+"/"); below {
+				path = filepath.Clean(real) + "/" + rel
+			}
+			home = real
+		}
 		day, file := filepath.Split(strings.TrimPrefix(path, filepath.Join(home, ".codex", "sessions")+"/"))
 		id := threadFile.FindStringSubmatch(file)
 		if filepath.Clean(path) != path || id == nil || !threadDir.MatchString(strings.TrimSuffix(day, "/")) {

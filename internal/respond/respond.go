@@ -69,6 +69,10 @@ type File struct {
 	Responses map[string]Response `json:"responses"`
 	// Written is when the report beside it was last written. Load sets it.
 	Written time.Time `json:"-"`
+	// Other says that the file holds the answers to another report. LoadFor sets it.
+	Other bool `json:"-"`
+	// Unread says that there are answers that cannot be read. Load sets it with its error.
+	Unread bool `json:"-"`
 }
 
 // Standing says what an answer is worth for the words that its question has now.
@@ -77,7 +81,7 @@ type Standing string
 const (
 	Counts     Standing = "yes"
 	OtherWords Standing = "other-words" // it was given to other words
-	NotKnown   Standing = "not-known"   // its words were not kept, and the report was written since, or two questions share its id
+	NotKnown   Standing = "not-known"   // its words were not kept and the report may have been written since, or its id does not say which question it is for
 	NotAsked   Standing = "not-asked"   // the report has no such question now
 )
 
@@ -89,7 +93,7 @@ func (f File) For(rep *manifest.Report, b manifest.Block) (Response, Standing, b
 	if !found || id == "" {
 		return Response{}, "", false
 	}
-	if _, err := manifest.Question(rep, id); err == manifest.ErrSharedID {
+	if _, err := manifest.Question(rep, id); err == manifest.ErrSharedID || r.Block != id {
 		return r, NotKnown, true
 	}
 	if was, known := r.Question(); known {
@@ -98,27 +102,32 @@ func (f File) For(rep *manifest.Report, b manifest.Block) (Response, Standing, b
 		}
 		return r, OtherWords, true
 	}
-	if f.Since(rep, r) {
+	if len(r.Asked) > 0 || f.Since(rep, r) { // words that cannot be read are no older answer
 		return r, NotKnown, true
 	}
 	return r, Counts, true
 }
 
-// Since says if the report still waits and was written after an answer. Without its words,
-// such an answer may have been given to an earlier question.
+// Since says if the report still waits and may have been written after an answer. Without its
+// words, such an answer may have been given to an earlier question. An answer has only whole
+// seconds, so within the same one nobody can tell.
 func (f File) Since(rep *manifest.Report, r Response) bool {
 	if rep.Status != waiting {
 		return false
 	}
 	at, err := time.Parse(time.RFC3339, r.At)
-	return err != nil || f.Written.IsZero() || f.Written.Truncate(time.Second).After(at)
+	return err != nil || f.Written.IsZero() || !f.Written.Truncate(time.Second).Before(at.Truncate(time.Second))
 }
 
 // Open says if Deck should ask a question: nobody answered it, or its report still waits and
-// the answer does not count. A finished report that is worded anew does not come back.
+// the answer does not count. A finished report that is worded anew does not come back, nor does
+// one that was answered under another name or whose answers cannot be read.
 func (f File) Open(rep *manifest.Report, b manifest.Block) bool {
 	_, standing, found := f.For(rep, b)
-	return !found || rep.Status == waiting && standing != Counts
+	if rep.Status != waiting {
+		return !found && !f.Other && !f.Unread
+	}
+	return standing != Counts
 }
 
 const waiting = "awaiting-review"
@@ -136,15 +145,24 @@ func (r Response) Question() (manifest.Block, bool) {
 // error — it returns an empty File ready to record into.
 func Load(dir string) (File, error) {
 	f := File{Responses: map[string]Response{}}
-	data, err := os.ReadFile(filepath.Join(dir, FileName))
+	path := filepath.Join(dir, FileName)
+	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return f, nil
 	}
+	if err == nil && !info.Mode().IsRegular() {
+		err = errors.New(FileName + " is a link or a special file, so its answers are not used")
+	}
+	unread := File{Responses: map[string]Response{}, Unread: true}
 	if err != nil {
-		return f, err
+		return unread, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return unread, err
 	}
 	if err := json.Unmarshal(data, &f); err != nil {
-		return f, err
+		return unread, err // and not the part before the fault
 	}
 	if f.Responses == nil {
 		f.Responses = map[string]Response{}
@@ -153,6 +171,23 @@ func Load(dir string) (File, error) {
 		f.Written = info.ModTime()
 	}
 	return f, nil
+}
+
+// Elsewhere says that there are answers, and that they are not filed for this report. Deck
+// always names the report, so answers without a name do not count either.
+func (f File) Elsewhere(project, run string) bool {
+	return (f.Project != project || f.Run != run) && (f.Project != "" || f.Run != "" || len(f.Responses) > 0)
+}
+
+// LoadFor is Load for one report. Answers that were filed for another one do not count here,
+// because an approval must never move to something else. They stand beside a report that was
+// copied with its folder, or that took the place of another.
+func LoadFor(dir, project, run string) (File, error) {
+	f, err := Load(dir)
+	if err == nil && f.Elsewhere(project, run) {
+		f = File{Responses: map[string]Response{}, Written: f.Written, Other: true}
+	}
+	return f, err
 }
 
 // RecordIf merges one response into a run directory's responses.json, creating
@@ -172,7 +207,7 @@ func RecordIf(dir, project, run string, r Response, check func(File) (manifest.B
 	defer unlock()
 	recordMu.Lock()
 	defer recordMu.Unlock()
-	f, err := Load(dir)
+	f, err := LoadFor(dir, project, run)
 	if err != nil {
 		return f, err
 	}
@@ -203,7 +238,26 @@ func RecordIf(dir, project, run string, r Response, check func(File) (manifest.B
 	if err != nil {
 		return f, err
 	}
-	return f, jsonfile.AtomicWrite(filepath.Join(dir, FileName), append(data, '\n'), 0o644)
+	path, perm := filepath.Join(dir, FileName), mode(dir)
+	if f.Other { // they are somebody's answers, so they are kept
+		if err := os.Rename(path, path+".other-"+time.Now().UTC().Format("20060102T150405.000000000")); err != nil {
+			return f, err
+		}
+		f.Other = false
+	}
+	return f, jsonfile.AtomicWrite(path, append(data, '\n'), perm)
+}
+
+// mode lets nobody read the answers who cannot read both the report, whose words they repeat,
+// and the answers that were there before.
+func mode(dir string) os.FileMode {
+	perm := os.FileMode(0o644)
+	for _, name := range []string{"report.json", FileName} {
+		if info, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			perm &= info.Mode().Perm()
+		}
+	}
+	return perm | 0o600
 }
 
 // fit is the file as it is saved. Superseded answers can each repeat a long question, so the
