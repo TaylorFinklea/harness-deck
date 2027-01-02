@@ -170,7 +170,7 @@
     || (['outcome', 'correction'].includes(r.type) || r.kind === 'Answered' ? 'done' : r.type === 'card' ? 'plan' : 'note');
   function sections(p, name) {
     if (!p) {
-      if (name === 'gaps') return [['Incomplete', global.gaps.filter(r => r.project.limit)], ['Nothing missing', global.gaps.filter(r => !r.project.limit)]];
+      if (name === 'gaps') return [['Incomplete', global.gaps.filter(r => r.project.limit)], ['Read', global.gaps.filter(r => !r.project.limit)]];
       if (name !== 'need') return [[views[name], global[name]]];
       const band = b => global.need.filter(r => (r.band || '') === b);
       return [['Up first', band('first')], ['Also waiting', band('')], ['On your boards', band('board')], ['Copied', global.copied]];
@@ -288,7 +288,7 @@
   const tile = p => span('ib-tile' + hue(p), icon(p.n));
   const projectButton = p => named(button('ib-name', () => showProject(p), tile(p), span('ib-cut', p.name)), 'Open ' + p.name + ' items');
   const returnButton = (label, run = back) => named(button('ib-return', run, icon('back'), label), label ? 'Back to ' + label : 'Back');
-  const subtitle = p => p.limit || 'Everything you added was read';
+  const subtitle = p => p.limit || (p.cover.old ? 'Read, but a board may be out of date' : 'Everything you added was read');
   const noRequest = p => p.copied.length ? 'Nothing else waits for you' : p.unclear.length ? 'No clear request' : view.check ? 'Nothing waits for you' : 'Not checked yet';
   const checkedLabel = () => span('ib-checked', view.check ? `Checked ${view.check === view.date ? 'today' : fmtDate(view.check)}, ${clockText(view.clock)}` : 'Not checked yet');
   const checkButton = cls => { const b = button(cls, check, icon('check'), checking ? 'Checking…' : 'Check now', !checking && key('G')); b.disabled = checking; return b; };
