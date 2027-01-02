@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/TaylorFinklea/harness-deck/internal/config"
+	"github.com/TaylorFinklea/harness-deck/internal/manifest"
 	"github.com/TaylorFinklea/harness-deck/internal/respond"
 )
 
@@ -98,7 +99,7 @@ func TestProjectReportRoundTripsDespiteCentralCollision(t *testing.T) {
 		if dir == projectDir {
 			project = "alpha"
 		}
-		if _, err := respond.Record(dir, project, "pick-1", respond.Response{Block: "route", Value: value}); err != nil {
+		if _, err := recordAnswer(dir, project, "pick-1", respond.Response{Block: "route", Value: value}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -140,7 +141,7 @@ func TestProjectReportRoundTripsDespiteCentralCollision(t *testing.T) {
 
 	// Session 3: read the listed project copy by its address.
 	out = ok(callToolAll(t, cfg, "get_responses", map[string]any{"project": "alpha", "run": "pick-1", "repo_path": proj.RepoPath}))
-	if !strings.Contains(out[0], `"value": "south"`) || strings.Contains(out[0], "north") {
+	if !strings.Contains(out[0], `"value": "south"`) || strings.Contains(out[0], `"value": "north"`) {
 		t.Errorf("project responses = %v", out)
 	}
 	// The legacy default still reads central, and now says another copy exists.
@@ -262,12 +263,23 @@ func TestPublishNotesRepoOutsideDiscoveredProjects(t *testing.T) {
 	}
 }
 
+// recordAnswer saves an answer to what the report in dir asks now, as the dashboard does.
+func recordAnswer(dir, project, run string, r respond.Response) (respond.File, error) {
+	return respond.RecordIf(dir, project, run, r, func(respond.File) (manifest.Block, error) {
+		rep, err := readReport(dir)
+		if err != nil {
+			return manifest.Block{}, err
+		}
+		return manifest.Question(rep, r.Block)
+	})
+}
+
 func TestResponsesIdentityMismatchRefused(t *testing.T) {
 	cfg, _ := sourcesFixture(t)
 	mustOKFn(t)(callToolAll(t, cfg, "publish_report", map[string]any{"manifest": decisionManifest("alpha", "r-1")}))
 	dir := filepath.Join(cfg.CentralDir, "alpha", "r-1")
 	// A responses.json copied in from another run must not be read as this one's.
-	if _, err := respond.Record(dir, "beta", "r-1", respond.Response{Block: "route", Value: "north"}); err != nil {
+	if _, err := recordAnswer(dir, "beta", "r-1", respond.Response{Block: "route", Value: "north"}); err != nil {
 		t.Fatal(err)
 	}
 	out, isErr := callToolAll(t, cfg, "get_responses", map[string]any{"project": "alpha", "run": "r-1"})
@@ -304,5 +316,82 @@ func TestPublishRefusesOrphanedAnswersWithoutExactIdentity(t *testing.T) {
 		if after, err := os.ReadFile(answers); err != nil || string(after) != string(before) {
 			t.Fatalf("orphaned answers changed for %q", identity)
 		}
+	}
+}
+
+// An agent learns from get_responses itself that an answer was given to other words, and from
+// publish_report that it just changed a question that was answered.
+func TestAnswersSayIfTheyCount(t *testing.T) {
+	cfg, _ := sourcesFixture(t)
+	ok := mustOKFn(t)
+	dir := filepath.Join(cfg.CentralDir, "alpha", "pick-1")
+	publish := func(from, to string) string {
+		t.Helper()
+		m := strings.Replace(string(decisionManifest("alpha", "pick-1")), from, to, 1)
+		if from != "" && !strings.Contains(m, to) {
+			t.Fatal(from)
+		}
+		return ok(callToolAll(t, cfg, "publish_report", map[string]any{"manifest": json.RawMessage(m)}))[0]
+	}
+	counts := func() (string, string) {
+		t.Helper()
+		out := ok(callToolAll(t, cfg, "get_responses", map[string]any{"project": "alpha", "run": "pick-1"}))
+		var got struct {
+			Version   int    `json:"version"`
+			Run       string `json:"run"`
+			Responses map[string]struct {
+				Value, Counts string
+				Asked         struct{ Prompt string }
+			} `json:"responses"`
+		}
+		if err := json.Unmarshal([]byte(out[0]), &got); err != nil || got.Responses == nil {
+			t.Fatalf("%v: %s", err, out[0])
+		}
+		r := got.Responses["route"]
+		if r.Value != "" && (r.Value != "south" || got.Version != 1 || got.Run != "pick-1") {
+			t.Errorf("%s", out[0])
+		}
+		return r.Counts, r.Asked.Prompt
+	}
+	publish("", "")
+	if got, _ := counts(); got != "" {
+		t.Errorf("nobody answered: %q", got)
+	}
+	if _, err := recordAnswer(dir, "alpha", "pick-1", respond.Response{Block: "route", Value: "south"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ from, to, counts, note string }{
+		{"", "", "yes", ""},
+		{"Pick a route", "Choose a route", "yes", ""}, // the title of the report
+		{"Which route?", "Which route goes live?", "other-words", "The user is asked again."},
+		{`"awaiting-review"`, `"done"`, "yes", ""},
+		{`"id":"route"`, `"id":"way"`, "not-asked", ""},
+	} {
+		note := publish(c.from, c.to)
+		if got, asked := counts(); got != c.counts || asked != "Which route?" {
+			t.Errorf("%s as %s: counts %q, for %q", c.from, c.to, got, asked)
+		}
+		if strings.Contains(note, "had answered") != (c.note != "") || !strings.Contains(note, c.note) {
+			t.Errorf("%s as %s: %s", c.from, c.to, note)
+		}
+	}
+	note := publish(`"status":"awaiting-review","created":"2026-12-17T10:00:00Z","blocks":[{"type":"decision","id":"route","prompt":"Which`, `"status":"done","created":"2026-12-17T10:00:00Z","blocks":[{"type":"decision","id":"route","prompt":"What`)
+	if got, _ := counts(); got != "other-words" || !strings.Contains(note, `"route"`) || !strings.Contains(note, "not asked again") {
+		t.Errorf("finished and reworded: %q, %s", got, note)
+	}
+	// An older Deck drops the words.
+	publish("", "")
+	file := filepath.Join(dir, respond.FileName)
+	if err := os.WriteFile(file, []byte(`{"version":1,"run":"pick-1","project":"alpha","responses":{"route":{"block":"route","value":"south","at":"2026-12-18T10:00:00Z"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := counts(); got != "not-known" {
+		t.Errorf("written after the answer: %q", got)
+	}
+	if note := publish("", ""); !strings.Contains(note, `Deck does not know what the answer to "route" was given to`) || strings.Contains(note, "had answered") {
+		t.Errorf("an answer without its words: %s", note)
+	}
+	if note := publish(`"awaiting-review"`, `"done"`); strings.Contains(note, "route") {
+		t.Errorf("finished: %s", note)
 	}
 }

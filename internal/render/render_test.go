@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/TaylorFinklea/harness-deck/internal/manifest"
 	"github.com/TaylorFinklea/harness-deck/internal/respond"
@@ -19,7 +20,7 @@ func renderJSON(t *testing.T, src string) string {
 	if err != nil {
 		t.Fatalf("renderer: %v", err)
 	}
-	out, err := r.Report(rep, nil, "")
+	out, err := r.Report(rep, respond.File{}, "")
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
@@ -78,7 +79,7 @@ func TestInteractiveBlockShowsControlsThenAnswer(t *testing.T) {
 		t.Fatalf("renderer: %v", err)
 	}
 
-	unanswered, err := r.Report(rep, nil, "")
+	unanswered, err := r.Report(rep, respond.File{}, "")
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
@@ -86,9 +87,9 @@ func TestInteractiveBlockShowsControlsThenAnswer(t *testing.T) {
 		t.Error("unanswered ask block should render response controls")
 	}
 
-	answered, err := r.Report(rep, map[string]respond.Response{
+	answered, err := r.Report(rep, respond.File{Responses: map[string]respond.Response{
 		"q1": {Block: "q1", Value: "yes", At: "2026-05-20T10:00:00Z"},
-	}, "")
+	}, Written: time.Date(2026, 5, 20, 9, 0, 0, 0, time.UTC)}, "")
 	if err != nil {
 		t.Fatalf("render answered: %v", err)
 	}

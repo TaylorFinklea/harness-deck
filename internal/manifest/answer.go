@@ -20,15 +20,9 @@ const (
 // approval is exactly "approved" or "changes-requested", a decision is one of
 // its two tags, and a choice is one of the options it offered.
 func CheckAnswer(rep *Report, blockID, value string, values []string) error {
-	var target *Block
-	for i := range rep.Blocks {
-		if InteractiveID(rep.Blocks[i]) == blockID {
-			target = &rep.Blocks[i]
-			break
-		}
-	}
-	if target == nil {
-		return fmt.Errorf("no interactive block %q in this report", blockID)
+	target, err := Question(rep, blockID)
+	if err != nil {
+		return err
 	}
 	switch body := target.Body.(type) {
 	case *AskBlock:

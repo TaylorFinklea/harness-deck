@@ -15,6 +15,7 @@ import (
 	"github.com/TaylorFinklea/harness-deck/internal/manifest"
 	"github.com/TaylorFinklea/harness-deck/internal/push"
 	"github.com/TaylorFinklea/harness-deck/internal/render"
+	"github.com/TaylorFinklea/harness-deck/internal/respond"
 	"github.com/TaylorFinklea/harness-deck/internal/server"
 )
 
@@ -159,7 +160,7 @@ func cmdRender(args []string) {
 	if err != nil {
 		fatal("renderer", err)
 	}
-	html, err := r.Report(rep, nil, "")
+	html, err := r.Report(rep, respond.File{}, "")
 	if err != nil {
 		fatal("render", err)
 	}

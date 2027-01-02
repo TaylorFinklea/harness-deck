@@ -402,7 +402,7 @@ func TestTickDraftToLiveFiresPush(t *testing.T) {
 // TestMergeRetainedAsksExpiresAfterNTicks pins the retention boundary and the
 // closed-key short-circuit directly.
 func TestMergeRetainedAsksExpiresAfterNTicks(t *testing.T) {
-	prev := map[string]askDigest{"k": {"x": "p"}}
+	prev := map[string]askDigest{"k": {"x": {prompt: "p"}}}
 	cur := map[string]askDigest{} // ask absent this tick
 	noClosed := map[string]bool{} // transient: report not intentionally closed
 
@@ -415,12 +415,12 @@ func TestMergeRetainedAsksExpiresAfterNTicks(t *testing.T) {
 		}
 		misses = next
 	}
-	if merged, _ := mergeRetainedAsks(prev, cur, misses, noClosed); merged["k"]["x"] != "" {
+	if merged, _ := mergeRetainedAsks(prev, cur, misses, noClosed); merged["k"]["x"].prompt != "" {
 		t.Errorf("ask should expire on miss %d", askRetainTicks)
 	}
 
 	// Intentional close: dropped immediately regardless of miss count.
-	if merged, _ := mergeRetainedAsks(prev, cur, map[string]int{}, map[string]bool{"k": true}); merged["k"]["x"] != "" {
+	if merged, _ := mergeRetainedAsks(prev, cur, map[string]int{}, map[string]bool{"k": true}); merged["k"]["x"].prompt != "" {
 		t.Errorf("a closed (draft/answered/archived) report's ask must not be retained")
 	}
 }

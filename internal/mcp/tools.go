@@ -9,12 +9,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/TaylorFinklea/harness-deck/internal/config"
 	"github.com/TaylorFinklea/harness-deck/internal/jsonfile"
 	"github.com/TaylorFinklea/harness-deck/internal/manifest"
+	"github.com/TaylorFinklea/harness-deck/internal/respond"
 )
 
 // safeNameRe gates the project / run / status path components. We accept
@@ -83,7 +85,11 @@ func (s *Server) registerDefaults() {
 		Name: "get_responses",
 		Description: "Read responses.json for a published report. Returns " +
 			"an empty responses object if the user hasn't answered any " +
-			"interactive blocks yet — not an error. Address the copy list_reports " +
+			"interactive blocks yet — not an error. Act on an answer only if its counts is \"yes\". " +
+			"\"other-words\" means the question was changed after it was answered, \"not-known\" that " +
+			"Deck does not know what the answer was given to. If the report awaits review, the user is asked again. " +
+			"\"not-asked\" means the report has no such question now. " +
+			"asked is the question as the user saw it. Address the copy list_reports " +
 			"returned: pass its repo_path for source \"project\", omit it for \"central\". " +
 			"Errors if no report with that project and id is stored there.",
 		InputSchema: map[string]any{
@@ -229,6 +235,7 @@ func (s *Server) toolPublishReport(_ context.Context, raw json.RawMessage) (Tool
 	if err != nil {
 		return toolErr("lock: " + err.Error()), nil
 	}
+	var answers respond.File
 	// A repository run directory is keyed only by run, not project. Check
 	// both files while locked before replacing an existing publication.
 	err = func() error {
@@ -236,7 +243,7 @@ func (s *Server) toolPublishReport(_ context.Context, raw json.RawMessage) (Tool
 		if err := checkStoredReport(target, rep.Project, rep.ID); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if _, err := loadAnswers(dir, rep.Project, rep.ID); err != nil {
+		if answers, err = loadAnswers(dir, rep.Project, rep.ID); err != nil {
 			return err
 		}
 		return jsonfile.AtomicWrite(target, append(pretty.Bytes(), '\n'), 0o644)
@@ -245,10 +252,37 @@ func (s *Server) toolPublishReport(_ context.Context, raw json.RawMessage) (Tool
 		return toolErr("write: " + err.Error()), nil
 	}
 	msg := fmt.Sprintf("wrote %s (%d block(s))", target, len(rep.Blocks))
+	answers.Written = time.Now()
+	if note := changedAnswered(rep, answers); note != "" {
+		msg += "\n" + note
+	}
 	if note := s.visibility(rep, target); note != "" {
 		msg += "\n" + note
 	}
 	return toolOK(msg), nil
+}
+
+// changedAnswered tells an agent which answers do not count for what it published.
+func changedAnswered(rep *manifest.Report, answers respond.File) string {
+	ids := map[respond.Standing][]string{}
+	for _, b := range rep.Blocks {
+		if _, standing, found := answers.For(rep, b); found {
+			ids[standing] = append(ids[standing], strconv.Quote(manifest.InteractiveID(b)))
+		}
+	}
+	var notes []string
+	if changed := ids[respond.OtherWords]; len(changed) > 0 {
+		again := "The report does not await review, so the user is not asked again."
+		if rep.Status == "awaiting-review" {
+			again = "The user is asked again."
+		}
+		notes = append(notes, "The user had answered "+strings.Join(changed, ", ")+" with other words, so that answer does not count for these. "+again+
+			" Leave answered questions as they were, and use a new id for a new decision.")
+	}
+	if unsure := ids[respond.NotKnown]; len(unsure) > 0 && rep.Status == "awaiting-review" {
+		notes = append(notes, "Deck does not know what the answer to "+strings.Join(unsure, ", ")+" was given to, so the user is asked once more. Don't act on that answer.")
+	}
+	return strings.Join(notes, "\n")
 }
 
 // validateArgs is shared with toolValidateReport.
@@ -298,6 +332,10 @@ func (s *Server) toolGetResponses(_ context.Context, raw json.RawMessage) (ToolC
 	if err != nil {
 		return toolErr(err.Error()), nil
 	}
+	rep, err := readReport(dir) // before the answers, which note when it was last written
+	if err != nil {
+		return toolErr("read report: " + err.Error()), nil
+	}
 	file, err := loadAnswers(dir, args.Project, args.Run)
 	if err != nil {
 		return toolErr(err.Error()), nil
@@ -305,7 +343,23 @@ func (s *Server) toolGetResponses(_ context.Context, raw json.RawMessage) (ToolC
 	// Marshal back to JSON. A run with no answers serializes to a non-error
 	// payload with an empty Responses map — that's the documented "not an
 	// error" state.
-	out, err := json.MarshalIndent(file, "", "  ")
+	type standingAnswer struct {
+		respond.Response
+		Counts respond.Standing `json:"counts"`
+	}
+	answers := map[string]standingAnswer{}
+	for id, r := range file.Responses {
+		answers[id] = standingAnswer{r, respond.NotAsked}
+	}
+	for _, b := range rep.Blocks {
+		if r, standing, ok := file.For(rep, b); ok {
+			answers[manifest.InteractiveID(b)] = standingAnswer{r, standing}
+		}
+	}
+	out, err := json.MarshalIndent(struct {
+		respond.File
+		Responses map[string]standingAnswer `json:"responses"`
+	}{file, answers}, "", "  ")
 	if err != nil {
 		return toolErr("marshal: " + err.Error()), nil
 	}

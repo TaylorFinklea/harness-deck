@@ -199,6 +199,17 @@ The server records an answer only if the report offered it: a `choice` or
 `changes-requested`, and a `text` answer is non-empty. Anything else is refused
 with `400`, so a harness can match on these values without defensive parsing.
 
+**An answer is for the words it was given to.** If you change a question after
+the user answered it, the answer stops counting, and in an `awaiting-review`
+report the user is asked again. Any edit to the block counts, even a typo:
+title, pills, prompt, mode, options and both sides with their items. The rest of
+the report does not. So:
+
+- Put what is being decided or approved into the question itself. A change to
+  the prose around it asks nobody again.
+- Leave an answered question as it is. Use a new `id` for a new decision.
+- Never use one `id` for two questions. Neither can be answered then.
+
 ## Versioning
 
 The `schema` field follows the `<family>@<N>` format — currently
@@ -232,6 +243,9 @@ directory:
   "responses": {
     "token-strategy": { "block": "token-strategy", "value": "semantic tokens",
                         "note": "", "at": "2026-05-20T00:44:27Z",
+                        "asked": { "type": "ask", "id": "token-strategy",
+                                   "prompt": "Which tokens?",
+                                   "options": ["semantic tokens", "inline literals"] },
                         "prior": [
                           { "value": "inline literals", "at": "2026-05-19T22:10:03Z" }
                         ] }
@@ -241,6 +255,24 @@ directory:
 
 A harness reads `responses.json` from the run directory (e.g. in a session-start
 hook) to pick up the user's answers, keyed by interactive-block `id`.
+
+### What an answer was given to: `asked`
+
+`asked` is the question as the user saw it. Before you act on an answer, compare
+it with what your report asks now, or call the MCP tool `get_responses`, which
+does that and adds `counts` to each answer:
+
+| `counts` | Meaning |
+|---|---|
+| `yes` | The answer is for what the report asks now. |
+| `other-words` | You changed the question after it was answered. Don't act on it. |
+| `not-known` | There is no `asked`, and the file of a report that awaits review was written after the answer. Or two questions share the `id`. Don't act on it. |
+| `not-asked` | The report has no such question now. |
+
+After `other-words` and `not-known`, a report that is `awaiting-review` asks the
+user again. Answers from before this field existed have no `asked`. Nor do
+answers in a file that an older harness-deck wrote to after that, because it
+drops the field. If you write to `responses.json` yourself, keep it.
 
 ### `version` field
 
@@ -256,11 +288,12 @@ Each response in `responses.json` may carry a `"prior"` array of superseded
 answers, ordered **newest-first**. Each entry is:
 
 ```jsonc
-{ "value": "inline literals", "values": ["a","b"], "note": "...", "at": "2026-05-19T22:10:03Z" }
+{ "value": "inline literals", "values": ["a","b"], "note": "...", "at": "2026-05-19T22:10:03Z", "asked": { } }
 ```
 
 Fields follow the same conventions as the parent response (`values` is omitted
-when empty, `note` is omitted when empty). The array is capped at 20 entries;
+when empty, `note` is omitted when empty). `asked` is omitted in the oldest
+entries once the file grows above 200 KiB. The array is capped at 20 entries;
 older answers are silently dropped. Re-answering with the same value still adds
 a history entry — the history is a timeline, not a dedup log.
 
@@ -284,7 +317,9 @@ The `/events` endpoint (Server-Sent Events) emits two event types:
   object `{"project":"…","run":"…","block":"…","value":"…"}`.
 
 A live harness can `addEventListener('response', …)` on the EventSource to be
-pushed the answer instantly instead of polling `responses.json`.
+pushed the answer instantly instead of polling `responses.json`. The event and
+the notify command below only say that an answer came in. Read it afresh from
+that report before you act on it, because the report may have changed since.
 
 ### Notify command environment
 

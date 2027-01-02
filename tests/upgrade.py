@@ -223,7 +223,7 @@ def seed_files(inst, project_name):
 
 def seed_live(inst, project):
     """Answers, alert history and a hidden project, written by the old build."""
-    for value in ['North', 'South']:
+    for value in ['North', 'South']:   # this build asks for no proof of what was shown
         assert inst.post(f'/r/{project}/review/respond', {'block': 'route', 'value': value, 'note': 'via old build'})['ok']
     alert = inst.post('/api/alerts', {'project': project, 'key': 'nightly', 'title': 'Nightly backup failed',
                                       'severity': 'warning', 'source': 'upgrade-fixture'})['alert']
@@ -297,6 +297,23 @@ def scenario_local(tmp, bins):
 
     host = None
     plan_resp = f'work/{project}/.harness/plan/responses.json'
+    answer = lambda: json.loads((inst.home / plan_resp).read_text())['responses']['ship']
+
+    def asks_once_more(expected):
+        """If the report is written after the answer, only an answer without its words is asked again."""
+        plan = (inst.home / plan_resp).with_name('report.json')
+        before = plan.stat().st_mtime
+        for when, open_asks in [(time.time() + 60, int(expected)), (before, 0)]:
+            os.utime(plan, (when, when))
+            deadline = time.time() + 8
+            while True:   # the index follows within two seconds
+                page = inst.get(f'/r/{project}/plan')
+                shown = (inst.runs()['plan']['open_asks'], int(b'Deck does not know what this was given to' in page))
+                if shown == (open_asks, open_asks) and (expected or time.time() > deadline - 5):
+                    break
+                assert time.time() < deadline, (when, open_asks, shown)
+                time.sleep(0.1)
+
     for stage in ['upgrade', 'rollback', 're-upgrade']:
         which = 'old' if stage == 'rollback' else 'new'
         answered = stage != 'upgrade'
@@ -323,13 +340,23 @@ def scenario_local(tmp, bins):
                     step('current build: same data, local-only, helper found via hdeck alias, '
                          f'host {host[:8]}…, open --print = loopback, dashboard shell served')
                     step('doctor --json exit 0: ' + ', '.join(sorted(names)) + ' (no tailscale/firewall/exposure probes)')
-                    r = inst.post(f'/r/{project}/plan/respond', {'block': 'ship', 'value': 'South', 'note': 'via new build'})
+                    page = inst.get(f'/r/{project}/plan').decode()
+                    asked = re.search(r'data-block-id="ship" data-asked="([0-9a-f]{64})"', page)[1]
+                    r = inst.post(f'/r/{project}/plan/respond', {'block': 'ship', 'value': 'South', 'note': 'via new build', 'asked': asked})
                     assert r['ok']
                     assert inst.runs()['plan']['open_asks'] == 0
+                    assert answer()['asked']['prompt'] == 'Pick a route', 'the words have to be kept'
+                    asks_once_more(False)
+                else:
+                    asks_once_more(True)
+            else:
+                # The old build does not know the words. Its next answer drops them.
+                assert inst.post(f'/r/{project}/plan/respond', {'block': 'ship', 'value': 'South', 'note': 'via old build'})['ok']
+                assert 'asked' not in answer() and answer()['prior'][0]['note'] == 'via new build'
             n = inst.expect_preserved(base, added=(plan_resp,))
         msg = {'upgrade': f'upgrade: {n} seeded files byte-identical; new answer stored in the project (.harness/plan)',
-               'rollback': 'rollback to old: old build reads everything incl. the answer made by the new build',
-               're-upgrade': 're-upgrade: same host ID, same data, answer still there'}[stage]
+               'rollback': 'rollback to old: old build reads everything incl. the answer made by the new build, and answers again',
+               're-upgrade': 're-upgrade: same host ID, same data, answer still there; asked once more only if its words are unknown'}[stage]
         step(msg)
     assert inst.snapshot()[plan_resp], 'new answer must persist'
 

@@ -133,7 +133,7 @@ func TestNotificationLinks(t *testing.T) {
 	})
 	s.store.Scan(nil)
 	asks, entries, _ := s.currentAskDigests(nil)
-	s.notifyNewAsks(nil, asks, entries)
+	s.notifyNewAsks(nil, asks, entries, toldAsks{})
 	s.notifyAlert(alerts.Alert{Project: "alpha", ID: "issue-1"})
 	want := map[string]bool{
 		"/r/a%2Fb%20+%25/one%3F%23%2F?block=x+%2B%2F%23%26": true,

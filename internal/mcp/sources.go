@@ -187,6 +187,14 @@ func checkStoredReport(target, project, run string) error {
 	return checkIdentity(target, id.Project, id.ID, project, run)
 }
 
+func readReport(dir string) (*manifest.Report, error) {
+	data, err := os.ReadFile(filepath.Join(dir, "report.json"))
+	if err != nil {
+		return nil, err
+	}
+	return manifest.Parse(data)
+}
+
 func loadAnswers(dir, project, run string) (respond.File, error) {
 	file, err := respond.Load(dir)
 	if err != nil {

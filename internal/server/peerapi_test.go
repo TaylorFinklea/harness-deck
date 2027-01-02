@@ -149,7 +149,7 @@ func TestPeerLocalEditsInvalidateReport(t *testing.T) {
 	h := s.peerAPI("host-a", "Kitchen")
 	const fields = `"block":"pick","value":"one"`
 	v, _ := peerDetail(t, h, path)
-	peerPost(t, s.Handler(), "/r/"+strings.TrimPrefix(path, "/api/v1/reports/")+"/respond", `{"block":"yn","value":"yes"}`, 200)
+	peerPost(t, s.Handler(), "/r/"+strings.TrimPrefix(path, "/api/v1/reports/")+"/respond", fmt.Sprintf(`{"block":"yn","value":"yes","asked":%q}`, pageAsked(t, s.Handler(), deckRun, "yn")), 200)
 	peerPost(t, h, path, peerBody(v, "a", fields), 409)
 	v, _ = peerDetail(t, h, path)
 	// No index scan. The precondition must use the live file.
@@ -233,7 +233,7 @@ func TestPeerAllowlist(t *testing.T) {
 			t.Errorf("POST %s: %d", p, code)
 		}
 	}
-	if _, err := respond.Record(dir, "other", "run", respond.Response{Block: "pick", Value: "unrelated"}); err != nil {
+	if _, err := recordAnswer(dir, "other", "run", respond.Response{Block: "pick", Value: "unrelated"}); err != nil {
 		t.Fatal(err)
 	}
 	if code, body := get(t, h, path); code != 409 || strings.Contains(body, "unrelated") {

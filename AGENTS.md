@@ -259,7 +259,11 @@ starting point:
   `/service-worker.js`, `/icon.svg`. Push endpoints under `/api/push/*`. A 2s
   watcher polls store + projects and broadcasts SSE.
 - **`respond`** / **`notify`** — `responses.json` read/write; the configured
-  notify command fired when an answer is recorded.
+  notify command fired when an answer is recorded. Each answer keeps the
+  question it was given to (`asked`). `File.For` is the one rule for whether
+  an answer still counts and `File.Open` for whether to ask: never read "there
+  is an entry under this id" as "answered". `RecordIf` takes the question from
+  its check, under the lock that other writers of the report use.
 - **`config`** — JSON config at `~/.config/harness-deck/config.json` (or
   `$XDG_CONFIG_HOME/harness-deck/` when set and absolute — an existing legacy
   `~/.config` install keeps winning; `HARNESS_DECK_CONFIG` overrides both);
@@ -311,7 +315,9 @@ starting point:
   cross-origin state changes (`http.CrossOriginProtection`), and body size.
   `Server.Handler()` is the bare mux for tests; `Serve` uses
   `GuardedHandler()`. Answers are checked against the report
-  (`manifest.CheckAnswer`) before `responses.json` is written.
+  (`manifest.CheckAnswer`) before `responses.json` is written. A report page
+  also sends `manifest.Asked` of the question as it showed it, and gets 409 if
+  the question changed since. The peer API proves the same with its `version`.
 - The `html` block and `safeHTML` template func intentionally bypass HTML
   escaping, which is safe only because report pages carry a nonce-based
   Content-Security-Policy (`page.tmpl`): author HTML can style and lay out but

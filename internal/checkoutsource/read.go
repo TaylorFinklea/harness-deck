@@ -34,7 +34,7 @@ const (
 const (
 	maxTotalBytes    = 128 << 20
 	maxReportBytes   = 1 << 20
-	maxAnswerBytes   = 256 << 10
+	maxAnswerBytes   = 2 << 20 // answers keep the questions they were given to
 	maxLogBytes      = 1 << 20
 	maxLogLine       = 4 << 10
 	maxDirEntries    = 5000  // one folder

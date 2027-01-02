@@ -155,9 +155,8 @@
 
   // pickByMatch finds the first response button whose data-value or
   // text content matches one of `vals` (case-insensitive substring
-  // match). Used by the y/n shortcuts. After a failed answer, respond.js
-  // keeps the button's own words in data-label: a note such as "not saved"
-  // must not count, or `n` would press approve.
+  // match). Used by the y/n shortcuts, so nothing but its own words may
+  // ever be written into a button: with "not saved", `n` pressed approve.
   function pickByMatch(vals) {
     var p = focusedPanel();
     if (!p) return false;
@@ -166,7 +165,7 @@
       var needle = vals[v].toLowerCase();
       for (var i = 0; i < btns.length; i++) {
         var dv = (btns[i].dataset.value || '').toLowerCase();
-        var tx = (btns[i].dataset.label || btns[i].textContent || '').toLowerCase();
+        var tx = (btns[i].textContent || '').toLowerCase();
         if (dv === needle || dv.indexOf(needle) === 0 || tx.indexOf(needle) >= 0) {
           clickButton(p, btns[i]);
           return true;
@@ -298,6 +297,12 @@
         // the alias clears the conflict.
         if (focusInput()) e.preventDefault();
         return;
+      case 'w': {
+        // What the question said when it was answered before.
+        var wp = focusedPanel(), then = wp && wp.querySelector('.ask-then summary');
+        if (then) { then.click(); e.preventDefault(); }
+        return;
+      }
       case 'y': {
         var yp = focusedPanel();
         if (yp && isMultiPanel(yp)) return; // digits/y/n don't auto-submit multi

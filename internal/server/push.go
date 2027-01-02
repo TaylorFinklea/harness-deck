@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -119,13 +121,35 @@ func (s *Server) handlePushStatus(w http.ResponseWriter, _ *http.Request) {
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
-// askDigest is the fingerprint of one report's open interactive blocks:
-// block_id → prompt text. The watcher diffs digests between polls and
+// askDigest is the fingerprint of one report's open interactive blocks, by
+// block_id. The watcher diffs digests between polls and
 // sends a push for every block id that appears in the new digest but not
 // the previous one. Keying on id rather than count means answering one
 // ask never re-fires a push, and an answered ask being replaced by a
 // fresh ask still does.
-type askDigest map[string]string
+type askDigest map[string]openAsk
+
+// openAsk is one open question. Asked is manifest.Asked. Again is the time of its answer, if
+// it has one that does not count for these words. A newer answer is news.
+type openAsk struct {
+	prompt, asked, again string
+}
+
+// unread stands in for that time while the answers cannot be read.
+const unread = "?"
+
+// toldAsks is every wording of a question that was announced in this run of Deck, by channel.
+type toldAsks map[string]bool
+
+// tell notes that a question is announced. It says no if the question is only asked again with
+// words that were announced before, and nobody answered since. So an agent that goes back and
+// forth between two wordings does not keep notifying.
+func (t toldAsks) tell(channel, report, id string, ask openAsk) bool {
+	tag := strings.Join([]string{channel, report, id, ask.asked, ask.again}, "\x00")
+	before := t[tag]
+	t[tag] = true
+	return !before || ask.again == ""
+}
 
 // currentAskDigests builds a digest for every indexed entry that has
 // open asks, plus a quick lookup table from key → entry. A read failure
@@ -150,18 +174,30 @@ func (s *Server) currentAskDigests(previous map[nativeTarget]bool) (map[string]a
 			continue
 		}
 		answers, answerErr := respond.Load(e.Dir)
+		if e.AnswersUnreadable = answerErr != nil; e.AnswersUnreadable {
+			answers = respond.File{} // a part of it says nothing
+		}
 		if s.native != nil && loaded.Dir == e.Dir {
 			observed[e.Dir] = true
 			// Never treat a failed read as an answer or a new question.
 			// At startup seed the entire possible backlog. After startup
 			// retain only known targets still eligible in the report.
-			nativeAnswers := answers
-			if answerErr != nil {
-				nativeAnswers = respond.File{}
-			}
-			for _, t := range reportTargets(e, rep, nativeAnswers) {
-				if answerErr == nil || previous == nil || previous[t] {
+			for _, t := range reportTargets(e, rep, answers) {
+				if answerErr == nil {
 					targets[t] = true
+					continue
+				}
+				if previous == nil {
+					b, _ := manifest.Question(rep, t.Block)
+					t.again = unread + " " + manifest.Asked(b)
+					targets[t] = true
+					continue
+				}
+				for known := range previous { // as it was, also if it is asked again
+					same := known
+					if same.again = ""; same == t {
+						targets[known] = true
+					}
 				}
 			}
 			// Lenient parsing can leave a broken decision body empty. Its
@@ -175,8 +211,8 @@ func (s *Server) currentAskDigests(previous map[nativeTarget]bool) (map[string]a
 					if json.Unmarshal(b.Raw, &raw) != nil || raw.ID == "" {
 						continue
 					}
-					t := nativeTarget{"report", e.Project, e.Run, raw.ID, e.Dir}
-					if _, answered := nativeAnswers.Responses[raw.ID]; !answered && (previous == nil || previous[t]) {
+					t := nativeTarget{Kind: "report", Project: e.Project, ID: e.Run, Block: raw.ID, source: e.Dir}
+					if _, answered := answers.Responses[raw.ID]; !answered && (previous == nil || previous[t]) {
 						targets[t] = true
 					}
 				}
@@ -195,10 +231,12 @@ func (s *Server) currentAskDigests(previous map[nativeTarget]bool) (map[string]a
 			if id == "" {
 				continue
 			}
-			if _, answered := answers.Responses[id]; answered {
-				continue
+			if answers.Open(rep, b) {
+				d[id] = openAsk{manifest.BlockPrompt(b), manifest.Asked(b), answers.Responses[id].At}
+				if answerErr != nil {
+					d[id] = openAsk{manifest.BlockPrompt(b), manifest.Asked(b), unread}
+				}
 			}
-			d[id] = manifest.BlockPrompt(b)
 		}
 		if len(d) > 0 {
 			digests[key] = d
@@ -221,7 +259,11 @@ func (s *Server) currentAskDigests(previous map[nativeTarget]bool) (map[string]a
 // (Slack / Discord / webhook). First-tick prev is empty, so an existing
 // inbox of asks does not spam either channel at startup — only delta
 // from the first observed snapshot.
-func (s *Server) notifyNewAsks(prev, cur map[string]askDigest, entries map[string]store.Entry) {
+//
+// A question that is open again, because its report was worded anew after the
+// answer, is announced once for each wording. That also holds if the answer and
+// the new wording came between two polls.
+func (s *Server) notifyNewAsks(prev, cur map[string]askDigest, entries map[string]store.Entry, told toldAsks) {
 	havePush := s.pushEnabled() && s.subs.Count() > 0
 	s.notifMu.RLock()
 	haveFanout := len(s.cfg.Notifications) > 0
@@ -232,8 +274,21 @@ func (s *Server) notifyNewAsks(prev, cur map[string]askDigest, entries map[strin
 	}
 	for key, curAsks := range cur {
 		prevAsks := prev[key]
-		for id, prompt := range curAsks {
-			if _, existed := prevAsks[id]; existed {
+		if entries[key].AnswersUnreadable { // they can all be answered, so a new one is for later
+			maps.DeleteFunc(curAsks, func(id string, _ openAsk) bool { _, known := prevAsks[id]; return !known })
+			for id := range curAsks {
+				curAsks[id] = prevAsks[id]
+			}
+			continue
+		}
+		for id, ask := range curAsks {
+			before, existed := prevAsks[id]
+			if existed && (ask.again == "" || before == ask) {
+				continue
+			}
+			// Deck started while the answers could not be read, and it was open then.
+			was := existed && before.again == unread && before.asked == ask.asked
+			if !told.tell("web", key, id, ask) || was {
 				continue
 			}
 			// Fire the test seam, if any, once per new ask (before any real
@@ -249,7 +304,7 @@ func (s *Server) notifyNewAsks(prev, cur map[string]askDigest, entries map[strin
 			// Cap the body before it reaches the encrypted push payload:
 			// Web Push limits the aes128gcm record, so an oversized body is
 			// silently dropped by the push service. A preview still delivers.
-			body := truncateBody(prompt)
+			body := truncateBody(ask.prompt)
 			reportPath := "/r/" + key + "?block=" + url.QueryEscape(id)
 			if havePush {
 				go s.deliverPush(push.Payload{

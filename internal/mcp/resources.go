@@ -25,6 +25,9 @@ Use the current project's name and keep independent outcomes separate.
   "central"). Reuse that address for update_status and update_live. If
   the row is ambiguous or not addressable, say so rather than guess. Match
   the block, check the answer and note, and stay pending if unanswered.
+  Act only on an answer whose counts is "yes". Put what is being approved
+  into the question itself and leave answered questions alone: any edit to
+  one asks the user again. Use a new id for a new decision.
   Apply only authorized work. Verify the result before update_status done.
   Leave a quiet record in Deck of the choice, what changed and how you
   checked it.

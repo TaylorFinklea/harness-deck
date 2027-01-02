@@ -22,15 +22,22 @@ const historyCap = 50
 // fields the inbox already exposes, plus the responses recorded against it
 // so the retrospective view doesn't need a second round-trip per run.
 type historyRun struct {
-	Run       string             `json:"run"`
-	Title     string             `json:"title"`
-	Kind      string             `json:"kind,omitempty"`
-	Status    string             `json:"status"`
-	Created   string             `json:"created"`
-	OpenAsks  int                `json:"open_asks"`
-	Archived  bool               `json:"archived,omitempty"`
-	Harness   string             `json:"harness,omitempty"`
-	Responses []respond.Response `json:"responses"`
+	Run       string          `json:"run"`
+	Title     string          `json:"title"`
+	Kind      string          `json:"kind,omitempty"`
+	Status    string          `json:"status"`
+	Created   string          `json:"created"`
+	OpenAsks  int             `json:"open_asks"`
+	Archived  bool            `json:"archived,omitempty"`
+	Harness   string          `json:"harness,omitempty"`
+	Responses []historyAnswer `json:"responses"`
+}
+
+// historyAnswer is one answer without the words that it was given to. Standing is set if it
+// does not count for what the report asks now.
+type historyAnswer struct {
+	respond.Response
+	Standing respond.Standing `json:"standing,omitempty"`
 }
 
 // projectView is one tracked project as the dashboard shows it: its status
@@ -228,12 +235,16 @@ func buildHistory(entries []store.Entry, limit int) (runs []historyRun, total in
 	}
 	runs = make([]historyRun, 0, len(sorted))
 	for _, e := range sorted {
-		var resps []respond.Response
+		var resps []historyAnswer
 		if e.ArchifyRoot == "" {
 			if file, err := respond.Load(e.Dir); err == nil {
-				resps = make([]respond.Response, 0, len(file.Responses))
-				for _, r := range file.Responses {
-					resps = append(resps, r)
+				resps = make([]historyAnswer, 0, len(file.Responses))
+				for id, r := range file.Responses {
+					r.Asked = nil
+					for i := range r.Prior {
+						r.Prior[i].Asked = nil
+					}
+					resps = append(resps, historyAnswer{r, e.Standing[id]})
 				}
 				// Sort responses newest first so the most recent answer is
 				// the first one the user sees under a run.

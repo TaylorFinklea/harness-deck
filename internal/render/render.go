@@ -39,15 +39,15 @@ func New() (*Renderer, error) {
 	return &Renderer{tmpl: t}, nil
 }
 
-// Report renders a full HTML report page. responses holds answers already
-// recorded for the report's interactive blocks (keyed by block id); pass
-// nil when there are none. sig is an opaque fingerprint of the report's
+// Report renders a full HTML report page. answers holds what is already
+// recorded for the report's interactive blocks; pass an empty file when
+// there is nothing. sig is an opaque fingerprint of the report's
 // current on-disk state — the page bakes it into window.HD_REPORT.sig so
 // the live-reload JS can detect when the server's view differs from what
 // the page is showing. Pass "" when no live-reload is wanted (e.g. the
 // standalone `harness-deck render` CLI).
-func (r *Renderer) Report(rep *manifest.Report, responses map[string]respond.Response, sig string) ([]byte, error) {
-	pv := r.buildPage(rep, responses)
+func (r *Renderer) Report(rep *manifest.Report, answers respond.File, sig string) ([]byte, error) {
+	pv := r.buildPage(rep, answers)
 	pv.Sig = sig
 	pv.Nonce = newNonce()
 	var buf bytes.Buffer
@@ -118,8 +118,13 @@ type tocItem struct{ Num, Title, Anchor string }
 type blockView struct {
 	Num, ID, Title string
 	Pills          []manifest.Pill
-	Body           any               // the concrete *manifest.XxxBlock, or fallbackView
-	Answer         *respond.Response // recorded answer, for interactive blocks
+	Body           any // the concrete *manifest.XxxBlock, or fallbackView
+	// For interactive blocks:
+	Answer *respond.Response // recorded answer
+	Open   bool              // it is asked, also if an earlier answer does not count
+	Was    string            // what that answer was given to, if it was given to other words
+	Doubt  string            // why an answer does not count, if nothing is asked any more
+	Asked  string            // manifest.Asked, which the page sends with an answer
 }
 
 // fallbackView backs block-fallback for unknown or unrenderable blocks.
@@ -129,7 +134,7 @@ type fallbackView struct {
 
 // --- page assembly ---------------------------------------------------------
 
-func (r *Renderer) buildPage(rep *manifest.Report, responses map[string]respond.Response) pageView {
+func (r *Renderer) buildPage(rep *manifest.Report, answers respond.File) pageView {
 	pv := pageView{
 		Report: rep,
 		Banner: bannerView{
@@ -151,14 +156,8 @@ func (r *Renderer) buildPage(rep *manifest.Report, responses map[string]respond.
 		num := fmt.Sprintf("%02d", i+1)
 		anchor := fmt.Sprintf("sec-%d", i+1)
 		pv.TOC = append(pv.TOC, tocItem{Num: num, Title: title, Anchor: anchor})
-		pv.Blocks = append(pv.Blocks, r.renderBlock(i, b, title, responses))
-		if manifest.InteractiveTypes[b.Type] {
-			id := manifest.InteractiveID(b)
-			if id != "" {
-				if _, answered := responses[id]; answered {
-					continue
-				}
-			}
+		pv.Blocks = append(pv.Blocks, r.renderBlock(i, b, title, rep, answers))
+		if manifest.InteractiveTypes[b.Type] && answers.Open(rep, b) {
 			pv.OpenAsks = append(pv.OpenAsks, openAsk{Num: num, Anchor: anchor, Kind: b.Type, Title: title})
 		}
 	}
@@ -189,7 +188,7 @@ func (r *Renderer) buildPage(rep *manifest.Report, responses map[string]respond.
 // renderBlock renders one block panel. Unknown block types and blocks whose
 // template fails are routed to renderFallback so a single bad block degrades
 // gracefully instead of blanking the whole report.
-func (r *Renderer) renderBlock(idx int, b manifest.Block, title string, responses map[string]respond.Response) template.HTML {
+func (r *Renderer) renderBlock(idx int, b manifest.Block, title string, rep *manifest.Report, answers respond.File) template.HTML {
 	bv := blockView{
 		Num:   fmt.Sprintf("%02d", idx+1),
 		ID:    fmt.Sprintf("sec-%d", idx+1),
@@ -199,10 +198,17 @@ func (r *Renderer) renderBlock(idx int, b manifest.Block, title string, response
 	if b.Body != nil {
 		bv.Pills = b.Body.PanelPills()
 	}
-	if id := manifest.InteractiveID(b); id != "" {
-		if got, ok := responses[id]; ok {
-			answer := got
-			bv.Answer = &answer
+	if manifest.InteractiveTypes[b.Type] {
+		bv.Asked = manifest.Asked(b)
+		if answer, standing, ok := answers.For(rep, b); ok {
+			bv.Answer, bv.Open = &answer, answers.Open(rep, b)
+			if was, known := answer.Question(); known && standing == respond.OtherWords {
+				bv.Was, bv.Doubt = manifest.QuestionText(was), "given to other words"
+			} else if standing != respond.Counts {
+				bv.Doubt = "two questions share its id, so it is not known which one this was given to"
+			}
+		} else {
+			bv.Open = true
 		}
 	}
 	if b.Body == nil {

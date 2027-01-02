@@ -80,6 +80,11 @@ func peerReportText(rep *manifest.Report, answers respond.File) (string, []peerQ
 		if b.Body != nil && b.Body.PanelTitle() != "" {
 			fmt.Fprintln(&text, b.Body.PanelTitle())
 		}
+		if b.Body != nil && manifest.InteractiveTypes[b.Type] {
+			for _, p := range b.Body.PanelPills() { // part of what is asked
+				fmt.Fprintln(&text, p.Text)
+			}
+		}
 		switch body := b.Body.(type) {
 		case *manifest.DecisionBlock:
 			fmt.Fprintln(&text, body.Prompt)
@@ -117,12 +122,32 @@ func peerReportText(rep *manifest.Report, answers respond.File) (string, []peerQ
 			text.WriteString(manifest.BlockText(&manifest.Report{Blocks: []manifest.Block{b}}))
 		}
 		if q, ok := peerQuestionFor(b); ok {
-			if answer, answered := answers.Responses[q.ID]; answered {
-				fmt.Fprintln(&text, "Answered —", answer.Value)
+			answer, standing, answered := answers.For(rep, b)
+			open := answers.Open(rep, b)
+			if answered {
+				label := "Answered —"
+				switch {
+				case open:
+					label = "Earlier answer —"
+				case standing == respond.NotKnown:
+					label = "An answer —"
+				}
+				fmt.Fprintln(&text, label, answer.Value)
 				if answer.Note != "" {
 					fmt.Fprintln(&text, answer.Note)
 				}
-			} else {
+			}
+			switch was, _ := answer.Question(); standing {
+			case respond.OtherWords:
+				fmt.Fprintf(&text, "It was given to other words:\n%s\n", manifest.QuestionText(was))
+			case respond.NotKnown:
+				if _, err := manifest.Question(rep, manifest.InteractiveID(b)); err == manifest.ErrSharedID {
+					fmt.Fprintln(&text, "Two questions share its id, so it is not known which one this was given to.")
+				} else {
+					fmt.Fprintln(&text, "It is not known what this was given to.")
+				}
+			}
+			if _, err := manifest.Question(rep, q.ID); open && err == nil { // no answer to a shared id is taken
 				questions = append(questions, q)
 			}
 		}
@@ -136,30 +161,24 @@ func peerReportVersion(hostID string, e store.Entry, rep *manifest.Report, answe
 	if (answers.Project != "" && answers.Project != e.Project) || (answers.Run != "" && answers.Run != e.Run) {
 		return ""
 	}
-	return peerVersion(hostID, "report", e.Project, e.Run, e.Dir, rep, answers)
+	// The name changes whenever a phone is shown more of a question than before, so that an
+	// open page from then has to be loaded again.
+	return peerVersion(hostID, "report with pills", e.Project, e.Run, e.Dir, rep, answers)
 }
 
 var errPeerAnswer = errors.New("invalid answer")
 
 func checkPeerAnswer(rep *manifest.Report, answers respond.File, answer respond.Response) error {
-	if _, exists := answers.Responses[answer.Block]; exists {
-		return errPeerStale
-	}
 	// Parse is intentionally lenient. Never accept ambiguous block IDs,
 	// unknown modes or a values array on a single-answer question.
-	var match *manifest.Block
-	for i, b := range rep.Blocks {
-		if manifest.InteractiveID(b) == answer.Block {
-			if match != nil {
-				return errPeerAnswer
-			}
-			match = &rep.Blocks[i]
-		}
+	match, err := manifest.Question(rep, answer.Block)
+	if _, exists := answers.Responses[answer.Block]; exists && (err != nil || !answers.Open(rep, match)) {
+		return errPeerStale
 	}
-	if match == nil {
+	if err != nil {
 		return errPeerAnswer
 	}
-	q, ok := peerQuestionFor(*match)
+	q, ok := peerQuestionFor(match)
 	if !ok || (q.Mode == "multi") != (len(answer.Values) > 0) {
 		return errPeerAnswer
 	}
@@ -212,9 +231,14 @@ func (s *Server) peerReport(w http.ResponseWriter, r *http.Request, hostID strin
 		http.Error(w, "saved visuals are read-only", http.StatusConflict)
 		return
 	}
+	// The version names every word that the phone was shown, so no other proof is needed. An
+	// older host refuses a field that it does not know.
 	var req struct {
 		peerPrecondition
-		respondRequest
+		Block  string   `json:"block"`
+		Value  string   `json:"value"`
+		Values []string `json:"values"`
+		Note   string   `json:"note"`
 	}
 	if !readPeerWrite(w, r, hostID, &req, &req.peerPrecondition) {
 		return
@@ -227,15 +251,18 @@ func (s *Server) peerReport(w http.ResponseWriter, r *http.Request, hostID strin
 		http.Error(w, errPeerAnswer.Error(), http.StatusBadRequest)
 		return
 	}
-	// Re-read under the writer locks. A successful write always adds a
-	// previously absent answer, permanently invalidating this version.
-	_, err = respond.RecordIf(entry.Dir, project, run, answer, func(current respond.File) error {
+	// Re-read under the writer locks. A successful write always adds an
+	// answer, permanently invalidating this version.
+	_, err = respond.RecordIf(entry.Dir, project, run, answer, func(current respond.File) (manifest.Block, error) {
 		now, e, err := s.store.Get(project, run)
 		if err != nil || e.Dir != entry.Dir || e.ArchifyRoot != "" || now.Archived ||
 			now.Project != project || now.ID != run || peerReportVersion(hostID, e, now, current) != req.Version {
-			return errPeerStale
+			return manifest.Block{}, errPeerStale
 		}
-		return checkPeerAnswer(now, current, answer)
+		if err := checkPeerAnswer(now, current, answer); err != nil {
+			return manifest.Block{}, err
+		}
+		return manifest.Question(now, answer.Block)
 	})
 	switch err {
 	case errPeerStale:

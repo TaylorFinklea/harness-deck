@@ -571,22 +571,8 @@ func answerable(b manifest.Block) bool {
 	return len(options) > 0
 }
 
-// Asked is one name for a question exactly as its report has it, with its options and
-// everything else in it. It changes with any change but the layout of the file, and says
-// nothing itself.
-func Asked(b manifest.Block) string {
-	raw := []byte(b.Raw)
-	var v any
-	if json.Unmarshal(raw, &v) == nil {
-		if same, err := json.Marshal(v); err == nil {
-			raw = same
-		}
-	}
-	return fmt.Sprintf("%x", sha256.Sum256(raw))
-}
-
 func (c *collector) question(b manifest.Block) Question {
-	q := Question{Asked: Asked(b), Kind: b.Type, ID: manifest.InteractiveID(b), Prompt: c.clean(manifest.BlockPrompt(b), 280)}
+	q := Question{Asked: manifest.Asked(b), Kind: b.Type, ID: manifest.InteractiveID(b), Prompt: c.clean(manifest.BlockPrompt(b), 280)}
 	if q.Prompt == "" && b.Body != nil {
 		q.Prompt = "Untitled question"
 	}

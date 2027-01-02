@@ -8,6 +8,7 @@ import (
 	"embed"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"html/template"
 	"log"
@@ -478,15 +479,14 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		threadRefuses(w, entry)
 		return
 	}
-	var responses map[string]respond.Response
+	var answers respond.File
 	if entry.ArchifyRoot != "" {
 		w.Header().Set("Cache-Control", "no-store")
 		rep.Blocks[0].Body.(*manifest.ArchifyBlock).ViewerURL = archifyURL(entry.Project, entry.Run)
 	} else {
-		answers, _ := respond.Load(entry.Dir)
-		responses = answers.Responses
+		answers, _ = respond.Load(entry.Dir)
 	}
-	html, err := s.renderer.Report(rep, responses, entry.Sig())
+	html, err := s.renderer.Report(rep, answers, entry.Sig())
 	if err != nil {
 		http.Error(w, "render failed: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -501,13 +501,16 @@ type respondRequest struct {
 	Value  string   `json:"value"`
 	Values []string `json:"values"`
 	Note   string   `json:"note"`
+	Asked  string   `json:"asked"` // manifest.Asked of the question as the page showed it
 }
+
+var errQuestionChanged = errors.New("This question changed after you opened the page. Copy what you typed, then reload.")
 
 // handleRespond records the user's answer to an interactive block into the
 // run's responses.json, fires the notify command, and refreshes the dashboard.
 func (s *Server) handleRespond(w http.ResponseWriter, r *http.Request) {
 	project, run := r.PathValue("project"), r.PathValue("run")
-	rep, entry, err := s.store.Get(project, run)
+	_, entry, err := s.store.Get(project, run)
 	if err != nil {
 		http.Error(w, "report not found: "+err.Error(), http.StatusNotFound)
 		return
@@ -535,32 +538,41 @@ func (s *Server) handleRespond(w http.ResponseWriter, r *http.Request) {
 	}
 	query := r.URL.Query()
 	seal, linked := query.Get("thread"), query.Has("thread") // sent by a page that a link from Thread opened
-	if linked && !threadMeant(rep, entry, seal) {
-		http.Error(w, errThreadChanged.Error(), http.StatusConflict)
-		return
-	}
-	// Only answers the report actually offered are recorded, so a harness
-	// reading responses.json can trust an approval is exactly "approved" or
-	// "changes-requested" rather than whatever a client chose to send.
-	if err := manifest.CheckAnswer(rep, req.Block, value, values); err != nil {
-		http.Error(w, "invalid answer: "+err.Error(), http.StatusBadRequest)
-		return
-	}
 	answer := respond.Response{Block: req.Block, Value: value, Values: values, Note: req.Note}
-	var check func(respond.File) error
-	if linked { // again, because it can have changed since
-		check = func(respond.File) error {
-			if now, e, err := s.store.Get(project, run); err != nil || e.Dir != entry.Dir || !threadMeant(now, e, seal) {
-				return errThreadChanged
-			}
-			return nil
+	// The report can have changed since the page was opened, and until the answer is saved. So
+	// all of it is checked once, under the lock that other writers of the report use too.
+	status := http.StatusInternalServerError
+	_, err = respond.RecordIf(entry.Dir, project, run, answer, func(respond.File) (manifest.Block, error) {
+		status = http.StatusConflict
+		now, e, err := s.store.Get(project, run)
+		if linked && (err != nil || e.Dir != entry.Dir || !threadMeant(now, e, seal)) {
+			return manifest.Block{}, errThreadChanged
 		}
-	}
-	if _, err := respond.RecordIf(entry.Dir, project, run, answer, check); err == errThreadChanged {
-		http.Error(w, err.Error(), http.StatusConflict)
-		return
-	} else if err != nil {
-		http.Error(w, "could not record response: "+err.Error(), http.StatusInternalServerError)
+		if err != nil || e.Dir != entry.Dir || e.ArchifyRoot != "" {
+			return manifest.Block{}, errQuestionChanged
+		}
+		b, err := manifest.Question(now, req.Block)
+		if err != nil && err != manifest.ErrSharedID || err == nil && manifest.Asked(b) != req.Asked {
+			err = errQuestionChanged
+		}
+		if err != nil {
+			return b, err
+		}
+		// Only answers the report actually offered are recorded, so a harness
+		// reading responses.json can trust an approval is exactly "approved" or
+		// "changes-requested" rather than whatever a client chose to send.
+		if err := manifest.CheckAnswer(now, req.Block, value, values); err != nil {
+			status = http.StatusBadRequest
+			return b, fmt.Errorf("invalid answer: %w", err)
+		}
+		status = http.StatusInternalServerError
+		return b, nil
+	})
+	if err != nil {
+		if status == http.StatusInternalServerError {
+			err = fmt.Errorf("could not record response: %w", err)
+		}
+		http.Error(w, err.Error(), status)
 		return
 	}
 	s.answerRecorded(entry, answer)

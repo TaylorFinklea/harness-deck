@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TaylorFinklea/harness-deck/internal/checkoutsource"
 	"github.com/TaylorFinklea/harness-deck/internal/connect"
 	"github.com/TaylorFinklea/harness-deck/internal/manifest"
 	"github.com/TaylorFinklea/harness-deck/internal/store"
@@ -103,14 +102,14 @@ func threadMeant(rep *manifest.Report, e store.Entry, seal string) bool {
 		ids[manifest.InteractiveID(b)]++
 	}
 	for n, b := range rep.Blocks {
-		if manifest.InteractiveTypes[b.Type] && threadSeal(path, n+1, checkoutsource.Asked(b)) == seal && ids[manifest.InteractiveID(b)] == 1 {
+		if manifest.InteractiveTypes[b.Type] && threadSeal(path, n+1, manifest.Asked(b)) == seal && ids[manifest.InteractiveID(b)] == 1 {
 			return true
 		}
 	}
 	return false
 }
 
-var errThreadChanged = errors.New("This is not what Thread showed you. The report changed, or Deck shows another one of the same name now.")
+var errThreadChanged = errors.New("This is not what Thread showed you. The report changed, or Deck shows another one of the same name now. Copy what you typed, then open it again from Thread.")
 
 const threadStyle = "body{background:#0d0e10;color:#d6d7da;font:15px/1.6 ui-monospace,Menlo,monospace;max-width:38rem;margin:15vh auto;padding:0 1.5rem}h1{font-size:1.1rem}a{color:#a9b1f5}"
 

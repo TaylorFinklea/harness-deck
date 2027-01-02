@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/TaylorFinklea/harness-deck/internal/checkoutsource"
 	"github.com/TaylorFinklea/harness-deck/internal/config"
+	"github.com/TaylorFinklea/harness-deck/internal/manifest"
 	"github.com/TaylorFinklea/harness-deck/internal/store"
 	"github.com/TaylorFinklea/harness-deck/internal/thread"
 	"github.com/TaylorFinklea/harness-deck/internal/threadgate"
@@ -59,7 +61,7 @@ func TestThreadLinksToTheExactQuestion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	list, seeds := checkoutsource.Asked(rep.Blocks[1]), thread.RunKey("reports/seeds/report.json", "garden", "seeds")
+	list, seeds := manifest.Asked(rep.Blocks[1]), thread.RunKey("reports/seeds/report.json", "garden", "seeds")
 	link := s.threadReport(shown, seeds, 2, list)
 	before, seal, ok := strings.Cut(strings.TrimSuffix(link, "#sec-2"), "?thread=")
 	if before != "http://127.0.0.1:7420/r/garden/seeds" || !ok || len(seal) != 64 || !strings.HasSuffix(link, "#sec-2") {
@@ -154,7 +156,7 @@ func TestThreadLinksToTheExactQuestion(t *testing.T) {
 	// answer sends what the page that a link opened would send.
 	answer := func(query string) int {
 		t.Helper()
-		r := httptest.NewRequest(http.MethodPost, "/r/garden/seeds/respond"+query, strings.NewReader(`{"block":"list","value":"CANARY"}`))
+		r := httptest.NewRequest(http.MethodPost, "/r/garden/seeds/respond"+query, strings.NewReader(fmt.Sprintf(`{"block":"list","value":"CANARY","asked":%q}`, list)))
 		w := httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, r)
 		return w.Code

@@ -16,8 +16,11 @@
   // the report asks something else by now.
   var thread = new URLSearchParams(window.location.search).get('thread');
 
-  function post(block, value, note, values) {
-    var body = { block: block, value: value, note: note || '' };
+  // The panel names the question as this page shows it. The server refuses an answer to
+  // words that changed since.
+  function post(btn, value, note, values) {
+    var panel = btn.closest('[data-asked]');
+    var body = { block: btn.dataset.block, value: value, note: note || '', asked: panel ? panel.dataset.asked : '' };
     if (values && values.length) body.values = values;
     return fetch('/r/' + encodeURIComponent(R.project) + '/' +
         encodeURIComponent(R.run) + '/respond' + (thread === null ? '' : '?thread=' + encodeURIComponent(thread)), {
@@ -25,18 +28,32 @@
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body)
     }).then(function (resp) {
-      if (!resp.ok) { var err = new Error('HTTP ' + resp.status); err.status = resp.status; throw err; }
+      if (resp.ok) return;
+      return resp.text().then(function (why) {
+        var err = new Error('HTTP ' + resp.status);
+        if (resp.status === 409) err.why = why.trim();
+        throw err;
+      });
     });
   }
 
-  // What was typed stays on the page, so it can still be copied before a reload.
-  function failed(err) {
-    return err.status === 409 && thread !== null ? ' — not saved, the report changed. Open it again' : ' — retry';
-  }
-
-  // A second try does not repeat what the first one added.
-  function label(btn) {
-    return btn.dataset.label || (btn.dataset.label = btn.textContent);
+  // send keeps what was typed on the page until the answer is saved. If it is not, a line
+  // under the controls says why. The buttons keep their own words, because Y and N look there.
+  function send(btn, value, note, values) {
+    var panel = btn.closest('.panel'), own = btn.innerHTML;
+    var buttons = panel ? panel.querySelectorAll('.hd-respond') : [btn];
+    var line = panel && panel.querySelector('.ask-failed');
+    if (line) line.textContent = '';
+    buttons.forEach(function (b) { b.disabled = true; });
+    btn.textContent = 'recording…';
+    post(btn, value, note, values).then(function () {
+      window.location.reload();
+    }).catch(function (err) {
+      btn.innerHTML = own;
+      buttons.forEach(function (b) { b.disabled = false; });
+      if (line) line.textContent = 'Not saved. ' + (err.why || 'Try again.');
+      console.error('harness-deck: respond failed', err);
+    });
   }
 
   document.addEventListener('click', function (e) {
@@ -58,16 +75,7 @@
         if (first) first.focus();
         return;
       }
-      var original = label(btn);
-      panel.querySelectorAll('.hd-respond').forEach(function (b) { b.disabled = true; });
-      btn.textContent = 'recording…';
-      post(btn.dataset.block, '', note, values).then(function () {
-        window.location.reload();
-      }).catch(function (err) {
-        btn.textContent = original + failed(err);
-        panel.querySelectorAll('.hd-respond').forEach(function (b) { b.disabled = false; });
-        console.error('harness-deck: respond failed', err);
-      });
+      send(btn, '', note, values);
       return;
     }
 
@@ -79,20 +87,6 @@
       if (!value) { if (field) field.focus(); return; }
     }
 
-    var original2 = label(btn);
-    if (panel) {
-      panel.querySelectorAll('.hd-respond').forEach(function (b) { b.disabled = true; });
-    }
-    btn.textContent = 'recording…';
-
-    post(btn.dataset.block, value, note).then(function () {
-      window.location.reload();
-    }).catch(function (err) {
-      btn.textContent = original2 + failed(err);
-      if (panel) {
-        panel.querySelectorAll('.hd-respond').forEach(function (b) { b.disabled = false; });
-      }
-      console.error('harness-deck: respond failed', err);
-    });
+    send(btn, value, note);
   });
 })();

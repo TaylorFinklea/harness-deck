@@ -155,15 +155,28 @@
 </section>
 {{- end}}
 
+{{/* An answer that does not count any more, above the question that is asked again. */}}
+{{define "ask-earlier" -}}
+<div class="ask-earlier">earlier answer: <b>{{.Answer.Value}}</b>{{with .Answer.Note}} <span class="ask-note">— {{.}}</span>{{end}}{{with .Answer.At}} · {{.}}{{end}}<br>
+{{- if .Was}}It was given to other words, so it does not count.{{else}}Deck does not know what this was given to, so it asks once more.{{end}}</div>
+{{template "ask-then" .}}
+{{- end}}
+
+{{define "ask-then" -}}
+{{with .Was}}<details class="ask-then"><summary>what it said then<span class="hd-hint">w</span></summary><div>{{.}}</div></details>{{end}}
+{{range .Answer.Prior}}<div class="ask-prior-item">was <b>{{.Value}}</b>{{with .Note}} — {{.}}{{end}}{{with .At}} · {{.}}{{end}}</div>{{end}}
+{{- end}}
+
 {{define "block-ask" -}}
-<section class="panel" data-vim-section id="{{.ID}}" data-block-id="{{.Body.ID}}">
+<section class="panel" data-vim-section id="{{.ID}}" data-block-id="{{.Body.ID}}" data-asked="{{.Asked}}">
 {{template "panel-head" .}}
 <div class="panel-body">
 <div class="ask-prompt">{{md .Body.Prompt}}</div>
-{{if .Answer -}}
-<div class="ask-answered">▸ answered <b>{{.Answer.Value}}</b>{{with .Answer.Note}} <span class="ask-note">— {{.}}</span>{{end}}{{with .Answer.At}} · {{.}}{{end}}</div>
-{{range .Answer.Prior}}<div class="ask-prior-item">was <b>{{.Value}}</b>{{with .Note}} — {{.}}{{end}}{{with .At}} · {{.}}{{end}}</div>{{end}}
+{{if not .Open -}}
+<div class="ask-answered">▸ answered <b>{{.Answer.Value}}</b>{{with .Answer.Note}} <span class="ask-note">— {{.}}</span>{{end}}{{with .Answer.At}} · {{.}}{{end}}{{with .Doubt}} · {{.}}{{end}}</div>
+{{template "ask-then" .}}
 {{- else -}}
+{{if .Answer}}{{template "ask-earlier" .}}{{end}}
 {{$id := .Body.ID}}{{$mode := .Body.ResolvedMode}}
 <div class="ask-controls">
 {{if eq $mode "choice"}}{{range $i, $opt := .Body.Options}}<button class="hd-btn hd-respond" data-block="{{$id}}" data-value="{{$opt}}">{{$opt}}<span class="hd-hint">{{add $i 1}}</span></button>{{end}}
@@ -175,13 +188,14 @@
 <input class="hd-input hd-note" type="text" aria-label="Optional note" placeholder="optional note…" />
 {{else}}<input class="hd-input ask-text-input" aria-label="Answer" id="ask-input-{{$id}}" type="text" placeholder="hit Enter to start typing" data-placeholder-blur="hit Enter to start typing" data-placeholder-focus="Enter to submit · Esc to exit" /><button class="hd-btn hd-respond" data-block="{{$id}}" data-input="ask-input-{{$id}}">submit<span class="hd-hint">↵</span></button>{{end}}
 </div>
+<div class="ask-failed" role="alert"></div>
 {{- end}}
 </div>
 </section>
 {{- end}}
 
 {{define "block-decision" -}}
-<section class="panel" data-vim-section id="{{.ID}}" data-block-id="{{.Body.ID}}">
+<section class="panel" data-vim-section id="{{.ID}}" data-block-id="{{.Body.ID}}" data-asked="{{.Asked}}">
 {{template "panel-head" .}}
 {{with .Body.Prompt}}<div class="panel-body" style="padding-bottom:0"><div class="ask-prompt">{{md .}}</div></div>{{end}}
 <div class="compare">
@@ -189,34 +203,38 @@
 <div class="b"><h4><span class="tag">{{.Body.B.Tag}}</span> {{.Body.B.Title}}</h4><ul>{{range .Body.B.Items}}<li class="{{.Kind}}">{{.Text}}</li>{{end}}</ul></div>
 </div>
 <div class="panel-body">
-{{if .Answer -}}
-<div class="ask-answered">▸ decided <b>{{.Answer.Value}}</b>{{with .Answer.Note}} <span class="ask-note">— {{.}}</span>{{end}}{{with .Answer.At}} · {{.}}{{end}}</div>
-{{range .Answer.Prior}}<div class="ask-prior-item">was <b>{{.Value}}</b>{{with .Note}} — {{.}}{{end}}{{with .At}} · {{.}}{{end}}</div>{{end}}
+{{if not .Open -}}
+<div class="ask-answered">▸ decided <b>{{.Answer.Value}}</b>{{with .Answer.Note}} <span class="ask-note">— {{.}}</span>{{end}}{{with .Answer.At}} · {{.}}{{end}}{{with .Doubt}} · {{.}}{{end}}</div>
+{{template "ask-then" .}}
 {{- else -}}
+{{if .Answer}}{{template "ask-earlier" .}}{{end}}
 <div class="ask-controls">
 <button class="hd-btn hd-respond" data-block="{{.Body.ID}}" data-value="{{.Body.A.Tag}}">choose {{.Body.A.Tag}} · {{.Body.A.Title}}<span class="hd-hint">1</span></button>
 <button class="hd-btn hd-respond" data-block="{{.Body.ID}}" data-value="{{.Body.B.Tag}}">choose {{.Body.B.Tag}} · {{.Body.B.Title}}<span class="hd-hint">2</span></button>
 <input class="hd-input hd-note" type="text" aria-label="Optional note" placeholder="optional note…" />
 </div>
+<div class="ask-failed" role="alert"></div>
 {{- end}}
 </div>
 </section>
 {{- end}}
 
 {{define "block-approval" -}}
-<section class="panel" data-vim-section id="{{.ID}}" data-block-id="{{.Body.ID}}">
+<section class="panel" data-vim-section id="{{.ID}}" data-block-id="{{.Body.ID}}" data-asked="{{.Asked}}">
 {{template "panel-head" .}}
 <div class="panel-body">
 {{with .Body.Prompt}}<div class="ask-prompt">{{md .}}</div>{{end}}
-{{if .Answer -}}
-<div class="ask-answered">▸ <b>{{.Answer.Value}}</b>{{with .Answer.Note}} <span class="ask-note">— {{.}}</span>{{end}}{{with .Answer.At}} · {{.}}{{end}}</div>
-{{range .Answer.Prior}}<div class="ask-prior-item">was <b>{{.Value}}</b>{{with .Note}} — {{.}}{{end}}{{with .At}} · {{.}}{{end}}</div>{{end}}
+{{if not .Open -}}
+<div class="ask-answered">▸ <b>{{.Answer.Value}}</b>{{with .Answer.Note}} <span class="ask-note">— {{.}}</span>{{end}}{{with .Answer.At}} · {{.}}{{end}}{{with .Doubt}} · {{.}}{{end}}</div>
+{{template "ask-then" .}}
 {{- else -}}
+{{if .Answer}}{{template "ask-earlier" .}}{{end}}
 <div class="ask-controls">
 <button class="hd-btn hd-respond ok" data-block="{{.Body.ID}}" data-value="approved">approve<span class="hd-hint">y</span></button>
 <button class="hd-btn hd-respond err" data-block="{{.Body.ID}}" data-value="changes-requested">request changes<span class="hd-hint">n</span></button>
 <input class="hd-input hd-note" type="text" aria-label="Optional note" placeholder="optional note…" />
 </div>
+<div class="ask-failed" role="alert"></div>
 {{- end}}
 </div>
 </section>

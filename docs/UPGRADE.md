@@ -95,6 +95,11 @@ when you mean to discard later changes. Preserve this computer's private
 Tailscale state. Never share it across hosts. A changed identity breaks
 existing pins. Stop the foreground process before restarting the service.
 
+A release that does not keep the question with each answer (`asked` in
+`responses.json`) drops it from a file when it records an answer there. After
+you upgrade again, a report that still awaits review and was written since then
+asks those questions once more. Nothing else is lost.
+
 ## Packaging checks
 
 The rehearsal checks the formula inputs. To inspect generated output, use a

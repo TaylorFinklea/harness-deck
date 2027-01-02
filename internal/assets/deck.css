@@ -104,6 +104,20 @@
 }
 .ask-answered b { color: var(--tn-fg); }
 .ask-note { color: var(--tn-comment); font-style: italic; }
+.ask-earlier {
+  font-size: 12px;
+  color: var(--tn-fg-dark);
+  border-left: 2px solid var(--tn-yellow);
+  padding: 8px 12px;
+  margin-bottom: 12px;
+}
+.ask-earlier b { color: var(--tn-fg); }
+.ask-then { font-size: 12px; color: var(--tn-fg-dark); margin: 0 0 12px; }
+.ask-then summary { color: var(--tn-comment); cursor: pointer; padding: 4px 12px; }
+.ask-answered + .ask-then .hd-hint { display: none; } /* the key is for the question in focus */
+.ask-then div { white-space: pre-wrap; overflow-wrap: anywhere; padding: 4px 12px; border-left: 2px solid var(--tn-bg-highlight); }
+.ask-failed { font-size: 12px; color: var(--tn-red); }
+.ask-failed:not(:empty) { margin-top: 10px; }
 .ask-prior-item {
   font-size: 11px;
   color: var(--tn-comment);

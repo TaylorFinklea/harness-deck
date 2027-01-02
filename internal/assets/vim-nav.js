@@ -417,6 +417,7 @@
           <kbd>Shift+Tab</kbd><span>prev unanswered ask</span>
           <kbd>1 – 9</kbd><span>pick option N</span>
           <kbd>y / n</kbd><span>yes / no shortcut</span>
+          <kbd>w</kbd><span>what it said when you answered before</span>
           <kbd>Enter</kbd><span>submit highlighted</span>
           <kbd>i</kbd><span>focus text input</span>
         </div>

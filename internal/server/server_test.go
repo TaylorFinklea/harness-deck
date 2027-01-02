@@ -158,7 +158,7 @@ func TestRespondRecordsAndShowsAnswer(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/r/acme/0x1/respond",
-		strings.NewReader(`{"block":"q1","value":"semantic"}`))
+		strings.NewReader(fmt.Sprintf(`{"block":"q1","value":"semantic","asked":%q}`, pageAsked(t, h, "/r/acme/0x1", "q1"))))
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("POST /respond = %d, want 200", rec.Code)
@@ -965,7 +965,9 @@ func TestRespondEndToEndGuarded(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 	h := s.GuardedHandler()
+	asked := pageAsked(t, s.Handler(), "/r/acme/0x1", "q1")
 	post := func(body string, hdr map[string]string) int {
+		body = strings.Replace(body, "}", fmt.Sprintf(`,"asked":%q}`, asked), 1)
 		req := httptest.NewRequest(http.MethodPost, "/r/acme/0x1/respond", strings.NewReader(body))
 		req.RemoteAddr = "127.0.0.1:5555"
 		req.Host = "127.0.0.1:7420"
@@ -979,8 +981,8 @@ func TestRespondEndToEndGuarded(t *testing.T) {
 	if code := post(`{"block":"q1","value":"not-an-option"}`, nil); code != http.StatusBadRequest {
 		t.Errorf("off-menu answer = %d, want 400", code)
 	}
-	if code := post(`{"block":"nope","value":"semantic"}`, nil); code != http.StatusBadRequest {
-		t.Errorf("unknown block = %d, want 400", code)
+	if code := post(`{"block":"nope","value":"semantic"}`, nil); code != http.StatusConflict {
+		t.Errorf("unknown block = %d, want 409", code)
 	}
 	if code := post(`{"block":"q1","value":"semantic"}`, map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example"}); code != http.StatusForbidden {
 		t.Errorf("cross-site answer = %d, want 403", code)
