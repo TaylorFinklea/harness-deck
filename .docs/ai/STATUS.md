@@ -1,5 +1,5 @@
 # Harness Deck status
-As of 2027-01-01
+As of 2027-01-02
 
 ## Shipped
 ### [done] Reports and dashboard
@@ -38,22 +38,23 @@ As of 2027-01-01
 - Close, correct or bring back an item where you read it, and copy an editable message for the lead
 - Get asked again when an agent rewords a question you answered, and see what you said to which wording
 - Follow up to twelve projects, each in its own color, with reports from Deck's own folder if you name it
-> Part of v0.4.0 and off by default. The owner follows real projects with it from that release on.
+> Released in v0.4.0, and off by default. It is on for the owner, who adds the projects.
 
 ## Later
 ### [later] Larkline view of the same STATUS.md
 ### [later] Tickets view in place of the Beads backlog
+### [later] Small faults of report pages that the v0.4.0 reviews left open
 
 ## Needs you
-- Live with Thread on real projects, and say what felt wrong or was missing
+- Add your projects to Thread, live with it, and say what felt wrong or was missing
 - Move the iPhone notification key to the new Mac by hand, then connect that Mac and the iPhone again
 
 ## Recently delivered
+- 2027-01-02 Released v0.4.0: Thread in color, and answer keys that only reach the question you are at
 - 2027-01-01 Merged Thread, and answers that keep the wording they were given to, into main
 - 2026-12-19 Shipped Archify roadmap snapshots and version history to both hosts while preserving reports and decisions
-- 2026-12-18 Installed the signed companion on iPhone and tested native notification rules with simulated delivery
 
 ## Not verified
 - Thread with a real project, that a phone cannot open it, and saved answer wording with the iPhone app
-- Real session hooks, configured fixers, and a third acceptance review of the last report page fixes
-- Archify and status boards on a physical phone, plus Archify generation through Copilot CLI
+- Report pages with a screen reader, on a real phone, and in the real Safari and Firefox
+- Archify and status boards on a real phone, Archify through Copilot CLI, real session hooks, and configured fixers
