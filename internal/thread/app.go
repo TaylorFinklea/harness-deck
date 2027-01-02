@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -15,17 +16,18 @@ import (
 
 // App is Thread in one private folder. Only Dir is required.
 type App struct {
-	Dir  string
-	Read ReadFunc         // nil if this build cannot read a conversation
-	Now  func() time.Time // nil for the clock of this Mac
-	Host string           // empty for its own name
-	Home string           // empty for the owner's own
+	Dir        string
+	CentralDir string           // Deck's report folder, excluded from every checkout
+	Read       ReadFunc         // nil if this build cannot read a conversation
+	Now        func() time.Time // nil for the clock of this Mac
+	Host       string           // empty for its own name
+	Home       string           // empty for the owner's own
 
 	// Report is the address of a question in Deck, if Deck has that very report from this
-	// checkout. Nil or an empty answer means that Thread offers no link. It is asked while
+	// folder. Nil or an empty answer means that Thread offers no link. It is asked while
 	// the state is locked, so it must not read a report. Run is a RunKey, and asked names
 	// the question exactly as it was read, see checkoutsource.Question.
-	Report func(checkout, run string, section int, asked string) string
+	Report func(folder, run string, section int, asked string) string
 }
 
 func (a *App) now() time.Time {
@@ -73,7 +75,62 @@ func (a *App) with(do func(f *folder, st *State) error) error {
 
 func (a *App) put(f *folder, st *State, now time.Time) error {
 	st.prune(now)
+	st.keepApart(a.CentralDir)
 	return f.save(st)
+}
+
+// keepApart notes where Deck's folder is, if that is inside a folder that is read here. It must
+// not be read as a part of that, also after central_dir changed or a folder in it was taken back.
+func (st *State) keepApart(central string) {
+	for _, p := range st.Projects {
+		for _, s := range p.Sources {
+			if at, ok := inside(central, s.Path); ok && at == "." {
+				central = "" // it was agreed to, and is read again once Deck's folder is another one
+			}
+		}
+	}
+	var roots []string
+	for _, p := range st.Projects {
+		for _, s := range p.Sources {
+			if s.Kind == conversation {
+				continue
+			}
+			for _, dir := range st.Apart {
+				if below, err := filepath.Rel(s.Path, dir); err == nil && filepath.IsLocal(below) {
+					roots = append(roots, dir)
+				}
+			}
+			if below, ok := inside(central, s.Path); ok {
+				roots = append(roots, filepath.Join(s.Path, below))
+			}
+		}
+	}
+	slices.Sort(roots)
+	st.Apart = slices.Compact(roots)
+}
+
+// inside says where a folder really is below another one.
+func inside(dir, of string) (string, bool) {
+	top, err := os.Stat(of)
+	if err != nil || dir == "" {
+		return "", false
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil { // there may be nothing in it yet
+		if real, err = physical(dir); err != nil {
+			return "", false
+		}
+	}
+	dir = real
+	for d := dir; ; d = filepath.Dir(d) {
+		if info, err := os.Stat(d); err == nil && os.SameFile(info, top) {
+			below, err := filepath.Rel(d, dir)
+			return below, err == nil
+		}
+		if d == filepath.Dir(d) {
+			return "", false
+		}
+	}
 }
 
 // Prepare makes the private folder, if there is none.
@@ -156,9 +213,9 @@ func (st *State) room(p *Project) error {
 	for _, o := range st.Projects {
 		for _, s := range o.Sources {
 			if o.ID != p.ID && slices.ContainsFunc(p.Sources, func(x *Source) bool {
-				return x.Kind == s.Kind && (x.Kind == checkout && x.Inode == s.Inode || x.Kind == conversation && x.Grant.Thread == s.Grant.Thread)
+				return x.Kind == s.Kind && (x.Kind == conversation && x.Grant.Thread == s.Grant.Thread || x.Kind != conversation && x.Inode == s.Inode && x.Device == s.Device)
 			}) {
-				return errors.New("another project already has this checkout or conversation")
+				return errors.New("another project already has this folder or conversation")
 			}
 		}
 	}
@@ -232,6 +289,11 @@ func (p *Project) carry(old *Project) {
 // about an entry of which only the name is left.
 func (p *Project) forget() {
 	p.Records = slices.DeleteFunc(p.Records, func(r *Record) bool { return !r.derived() && p.source(r.Source) == nil })
+	if !p.hasDeck() {
+		for _, r := range p.Records {
+			r.Pair = ""
+		}
+	}
 	p.unrest()
 	away := func(s Stand) bool {
 		if s.Of == thread {
@@ -247,6 +309,8 @@ func (p *Project) forget() {
 		if slices.ContainsFunc(a.Told, away) || slices.ContainsFunc(a.Near, func(id string) bool { return p.record(p.current(id)) == nil }) {
 			a.Text = ""
 		}
+		a.Told = slices.DeleteFunc(a.Told, away)
+		a.Near = slices.DeleteFunc(a.Near, func(id string) bool { return p.record(p.current(id)) == nil })
 		gone[a.N] = a.Kind != Undo && len(a.On) == 0
 		return gone[a.N] || a.Kind == Undo && gone[a.Of]
 	})
@@ -258,9 +322,12 @@ func (a *App) Projects() (out []Enrollment, err error) {
 		for _, p := range st.Projects {
 			e := Enrollment{Name: p.Name}
 			for _, s := range p.Sources {
-				if s.Kind == checkout {
+				switch s.Kind {
+				case checkout:
 					e.Checkouts = append(e.Checkouts, s.Path)
-				} else {
+				case deckReports:
+					e.DeckReports = append(e.DeckReports, DeckFolder{Path: s.Path})
+				case conversation:
 					e.Conversation = s.Grant.Path
 				}
 			}
@@ -340,17 +407,36 @@ func (a *App) Refresh(ctx context.Context) error {
 	if !now.After(st.Refreshed) {
 		return refusal("the last check has the time " + st.Refreshed.In(now.Location()).Format("Jan 2 2006, 3:04 PM") + ", and the clock of this Mac is not past that, so nothing was read. Look at the clock. If it was wrong at the last check, hdeck thread remove --all starts again, and deletes what you said")
 	}
+	if err := a.with(func(f *folder, now *State) error {
+		now.keepApart(a.CentralDir)
+		st.Apart = now.Apart
+		return f.save(now)
+	}); err != nil {
+		return err
+	}
 	before := st.Refreshed
 	var plan []*Source
 	for _, p := range st.Projects {
 		plan = append(plan, p.Sources...)
+	}
+	// A change of central_dir must not let the checkout reader into the old folder.
+	exclude := slices.Clone(st.Apart)
+	if a.CentralDir != "" {
+		exclude = append(exclude, a.CentralDir)
+	}
+	for _, s := range plan {
+		if s.Kind == deckReports {
+			if dir := filepath.Dir(s.Path); !slices.Contains(exclude, dir) {
+				exclude = append(exclude, dir)
+			}
+		}
 	}
 	var seen []observation
 	for _, s := range plan {
 		if !st.enrolled(s.ID, s.Enrolled) {
 			continue
 		}
-		o := a.observe(ctx, s, before, now)
+		o := a.observe(ctx, s, before, now, exclude)
 		if ctx.Err() != nil {
 			return refusal("the check was stopped, and the earlier result was kept")
 		}
@@ -395,6 +481,7 @@ func (st *State) take(seen []observation, now time.Time) {
 		for _, o := range seen {
 			p.merge(o, now)
 		}
+		p.preferDeck(seen)
 		p.derive(now, now.Location())
 		p.settledNow(now)
 	}

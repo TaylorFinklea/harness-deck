@@ -1,5 +1,5 @@
 # Harness Deck status
-As of 2026-12-31
+As of 2027-01-01
 
 ## Shipped
 ### [done] Reports and dashboard
@@ -36,6 +36,8 @@ As of 2026-12-31
 > The owner saw both iPhone banners and confirmed each opened the correct item on its host.
 ### [now] Thread: act on a briefing
 - Close, correct or bring back an item where you read it, and copy an editable message for the lead
+- Get asked again when an agent rewords a question you answered, and see what you said to which wording
+- Include reports from Deck's own folder for the projects you name
 > Built and reviewed on a local branch. Off by default, not merged and not installed.
 
 ## Later
@@ -43,18 +45,16 @@ As of 2026-12-31
 ### [later] Tickets view in place of the Beads backlog
 
 ## Needs you
-- Choose one project for the first real Thread briefing
-- Decide whether Deck keeps the wording that each answer was given to
-- Decide whether Thread may read Deck's own report folder
+- Try the first real Thread briefing, prepared for Seedkeep, and say what felt wrong or was missing
+- Decide whether the Thread branch goes into main and a release
 
 ## Recently delivered
 - 2026-12-21 Confirmed independent iPhone access to the homelab while the laptop slept
 - 2026-12-19 Shipped Archify roadmap snapshots and version history to both hosts while preserving reports and decisions
 - 2026-12-19 Verified iPhone banners opened the Mac approval and homelab critical alert on their respective hosts
 - 2026-12-18 Installed the signed companion on iPhone and tested native notification rules with simulated delivery
-- 2026-12-18 Set up an independent homelab inbox and verified publishing after restart
 
 ## Not verified
-- Thread with a real project, and that a phone cannot open it
+- Thread with a real project, that a phone cannot open it, and saved answer wording with the iPhone app
 - Real session hooks and configured fixers
 - Archify and status boards on a physical phone, plus Archify generation through Copilot CLI

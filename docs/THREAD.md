@@ -37,6 +37,42 @@ It is off by default, and works on this computer only.
 `hdeck thread list` shows what was added. `hdeck thread remove Garden` stops reading a
 project and deletes what was kept about it. `--all` does so for everything.
 
+## Include reports in Deck's own folder
+
+By default Thread reads reports saved in the checkout. To include reports saved in
+Deck's own folder (usually `~/.harness/reports`), give the project name that Deck
+shows on those reports. It can differ from the checkout's name.
+
+```sh
+hdeck thread add --name Garden --checkout ~/git/garden --deck-reports garden
+```
+
+Use `--deck-reports` up to three times. Each name must be a single folder name
+without a leading dot. Deck's own folder can be a link. The project folder inside
+it must be a real folder. The command shows the resolved path before you type
+`yes`. Without the flag it can suggest a matching folder by name, but reads no
+reports there, even if Deck's folder is inside a checkout.
+
+On **Check now**, Thread opens reports in that folder to check their project name.
+Only exact matches count. If two projects share the same name and folder, their
+reports appear together. Two Thread projects cannot use the same folder.
+
+- Thread reads up to 200 reports in each Deck folder, newest file first. **What
+  was read** shows any gaps. If an older report there also has a copy in the
+  checkout, that copy is shown, even if you answered the one in Deck.
+- For the same project and run in both places, Deck's own copy wins. It can
+  bring back a question you closed on the checkout copy. If Thread cannot check
+  Deck's folder, checkout copies that might be duplicates are marked as unchecked.
+- If you change `central_dir`, Thread keeps looking in the folder you agreed to.
+  If it moves or is replaced, add the project again. A folder that was Deck's own
+  and lies inside a checkout is never read as part of that checkout, as long as the
+  project stays in Thread.
+- To stop reading a folder, add the project again with the sources you want to
+  keep. Check the list of what will be deleted before typing `yes`. This removes
+  the folder's entries and what you said about them. Do this for all Deck folders
+  before going back to a version of Thread that predates `--deck-reports`. If
+  `central_dir` is or was inside a checkout, remove that project instead.
+
 ## What you can do with an item
 
 | Key | What it does |
@@ -75,7 +111,7 @@ project and deletes what was kept about it. `--all` does so for everything.
 
 ## What it reads and keeps
 
-Nothing is read until you press **Check now**. Nothing goes to a model, to a session or to
+Thread reads the contents of your sources only when you press **Check now**. Nothing goes to a model, to a session or to
 another computer.
 
 | Read | Kept for |
@@ -87,9 +123,6 @@ another computer.
 After that only identifiers and dates stay, and none of the words, so that a closed item does
 not come back by itself. If you do not check for 8 weeks, all entries go. Harness Deck has to run for that, but Thread
 can be off. `hdeck thread remove` deletes at once.
-
-Reports that Deck keeps in its own folder (`~/.harness/reports`) are not read. An agent
-saves a report in the project if it names the folder, which is `repo_path` in the MCP tool.
 
 All of it is in `~/.harness/thread`, which only your account can open. `thread.dir` in the
 config names another folder.

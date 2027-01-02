@@ -22,7 +22,7 @@ import (
 
 const threadUsage = `usage:
   hdeck thread [--default-browser]   open Thread on this computer
-  hdeck thread add --name NAME --checkout FOLDER [--checkout FOLDER ...] [--conversation ID|FILE]
+  hdeck thread add --name NAME --checkout FOLDER [--checkout FOLDER ...] [--deck-reports NAME ...] [--conversation ID|FILE]
                                      choose what it reads. The conversation is one Codex session of
                                      the lead, which runs in the first folder
   hdeck thread list                  show what was added
@@ -35,7 +35,7 @@ func cmdThread(args []string) {
 	if err != nil {
 		fatal("config", err)
 	}
-	app := &thread.App{Dir: cfg.ThreadDir()}
+	app := &thread.App{Dir: cfg.ThreadDir(), CentralDir: config.Expand(cfg.CentralDir)}
 	verb := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		verb, args = args[0], args[1:]
@@ -104,6 +104,8 @@ func threadOpen(cfg config.Config, args []string) error {
 	return nil
 }
 
+var plainArgument = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
+
 type folders []string
 
 func (f *folders) String() string     { return strings.Join(*f, ", ") }
@@ -114,10 +116,11 @@ func (f *folders) Set(s string) error { *f = append(*f, s); return nil }
 func threadAdd(app *thread.App, args []string, in io.Reader, terminal bool, out io.Writer) error {
 	fs := threadFlags()
 	var e thread.Enrollment
-	var dirs folders
+	var dirs, deck folders
 	fs.StringVar(&e.Name, "name", "", "")
 	fs.StringVar(&e.Conversation, "conversation", "", "")
 	fs.Var(&dirs, "checkout", "")
+	fs.Var(&deck, "deck-reports", "")
 	if fs.Parse(args) != nil || fs.NArg() > 0 || e.Name == "" || len(dirs) == 0 {
 		return flag.ErrHelp
 	}
@@ -127,6 +130,26 @@ func threadAdd(app *thread.App, args []string, in io.Reader, terminal bool, out 
 			return err
 		}
 		e.Checkouts = append(e.Checkouts, path)
+	}
+	for _, name := range deck {
+		folder, err := app.DeckFolder(name)
+		if err != nil {
+			return err
+		}
+		e.DeckReports = append(e.DeckReports, folder)
+	}
+	if len(deck) == 0 {
+		for _, path := range e.Checkouts {
+			name := filepath.Base(path)
+			if folder, err := app.DeckFolder(name); err == nil {
+				name = filepath.Base(folder.Path) // as Deck spells it
+				arg := name
+				if !plainArgument.MatchString(name) {
+					arg = "'" + strings.ReplaceAll(name, "'", "'\\''") + "'"
+				}
+				fmt.Fprintf(out, "Deck also has a report folder named %q. To read it too, add --deck-reports %s.\n\n", name, arg)
+			}
+		}
 	}
 	if e.Conversation != "" {
 		path, err := conversationFile(e.Conversation)
@@ -172,6 +195,13 @@ func threadConsent(dir string, e thread.Enrollment, leaves []string) string {
 	for _, path := range e.Checkouts {
 		fmt.Fprintf(&b, "  %s\n    its status board, the Deck reports saved in it with your answers, and the times of its commits\n", path)
 	}
+	for _, folder := range e.DeckReports {
+		fmt.Fprintf(&b, `  %s
+    Deck's own folder for reports that name their project “%[2]s”, with your answers.
+    Every report in it is opened to see which project it names. Only those that name “%[2]s” are used.
+    If another project uses this name too, its reports show up here as well.
+`, folder.Path, filepath.Base(folder.Path))
+	}
 	if e.Conversation != "" {
 		fmt.Fprintf(&b, "  %s\n    your messages and the final answers of the lead, from the last 7 days\n", e.Conversation)
 	}
@@ -206,6 +236,9 @@ func threadList(app *thread.App, out io.Writer) error {
 		fmt.Fprintln(out, e.Name)
 		for _, path := range e.Checkouts {
 			fmt.Fprintln(out, "  "+path)
+		}
+		for _, folder := range e.DeckReports {
+			fmt.Fprintln(out, "  "+folder.Path+" (Deck reports)")
 		}
 		if e.Conversation != "" {
 			fmt.Fprintln(out, "  "+e.Conversation)

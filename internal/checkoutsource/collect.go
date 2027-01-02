@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -39,6 +40,7 @@ type Gap struct {
 
 // The names of what is read, as a Gap gives them.
 const (
+	FromDeck    = "Reports in Deck's own folder"
 	FromBoard   = "Status board"
 	FromReports = "Report saved in this checkout"
 	FromAnswers = "Recorded answers"
@@ -105,6 +107,7 @@ type Report struct {
 	Cut                    bool     // it has more questions than were read
 	unresolvedState        State
 	answersState           State
+	elsewhere              bool     // it was read whole, and names one other project
 	ids                    []string // raw distinct run ids it could claim here, for matching only
 }
 
@@ -167,16 +170,30 @@ type collector struct {
 	paths []*regexp.Regexp // input paths, removed from any displayed text
 }
 
-// Collect reads one checkout once. It fails only if the folder cannot be opened at
-// all. Every later problem becomes a Gap.
+// Input selects either a checkout excluding Deck's folder or one named folder
+// inside it. Want pins the directory before any file is read.
+type Input struct {
+	Deck    bool
+	Exclude []string // current and previously agreed Deck roots
+	Want    os.FileInfo
+	opened  func(string) // tests count all file opens
+}
+
+// Collect reads a checkout with no separate Deck folder.
 func Collect(ctx context.Context, path string, in Interval) (Facts, error) {
+	return (Input{}).Collect(ctx, path, in)
+}
+
+// Collect reads one folder once. It fails only if the folder cannot be opened at
+// all. Every later problem becomes a Gap.
+func (input Input) Collect(ctx context.Context, path string, in Interval) (Facts, error) {
 	if strings.TrimSpace(path) == "" { // filepath.Abs turns a blank into the current folder
 		return Facts{}, errors.New("the path is blank")
 	}
 	if !in.From.Before(in.Until) {
 		return Facts{}, errors.New("the interval must end after it starts")
 	}
-	c := &collector{reader: reader{ctx: ctx, left: maxTotalBytes, entries: maxEntries, items: maxItems}, Interval: in}
+	c := &collector{reader: reader{ctx: ctx, opened: input.opened, left: maxTotalBytes, entries: maxEntries, items: maxItems}, Interval: in}
 	root, resolved, err := OpenDir(path)
 	if err != nil {
 		return Facts{}, err
@@ -192,11 +209,54 @@ func Collect(ctx context.Context, path string, in Interval) (Facts, error) {
 	if f.dir, err = root.Stat("."); err != nil {
 		return Facts{}, err
 	}
+	if input.Want != nil && (!f.Is(input.Want) || resolved != path) {
+		return Facts{}, errors.New("the folder changed")
+	}
+	var absent []string
+	for _, path := range input.Exclude {
+		info, err := os.Stat(path)
+		if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
+			absent = append(absent, path)
+			continue
+		}
+		if err != nil {
+			return Facts{}, err
+		}
+		c.exclude = append(c.exclude, info)
+	}
+	if input.Deck { // it is inside one of them, and another one can be inside it
+		if c.excluded(f.dir) {
+			return Facts{}, errors.New("the folder is now Deck's whole report folder")
+		}
+		c.reports(root, filepath.Base(resolved), &f, true)
+		return f, came(absent)
+	}
+	if len(c.exclude) > 0 {
+		for d := resolved; ; d = filepath.Dir(d) {
+			info, err := os.Stat(d)
+			if err != nil || c.excluded(info) {
+				return Facts{}, errors.New("the checkout may be inside Deck's report folder")
+			}
+			if d == filepath.Dir(d) {
+				break
+			}
+		}
+	}
 	c.board(root, &f)
-	c.reports(root, filepath.Base(resolved), &f)
+	c.reports(root, filepath.Base(resolved), &f, false)
 	act, gaps := c.activity(root)
 	f.Activity, f.Gaps = act, append(f.Gaps, gaps...)
-	return f, nil
+	return f, came(absent)
+}
+
+// came says if a folder that is not to be read was made during the read, which may have met it.
+func came(absent []string) error {
+	for _, path := range absent {
+		if _, err := os.Stat(path); err == nil {
+			return errors.New("Deck's report folder was made during the read")
+		}
+	}
+	return nil
 }
 
 func (c *collector) board(root *os.Root, p *Facts) {
@@ -249,38 +309,52 @@ func (c *collector) lines(list []string) (out []Line) {
 	return out
 }
 
-func (c *collector) reports(root *os.Root, name string, p *Facts) {
+func (c *collector) reports(root *os.Root, name string, p *Facts, deck bool) {
 	gap := func(source string, st State, detail string) { p.Gaps = append(p.Gaps, Gap{source, st, detail}) }
-	// A project without its own reports is normal, and it was looked at.
-	switch dir, st := c.dir(root, ".harness"); st {
-	case Read:
-		defer dir.Close()
-		bad := map[State]int{}
-		count := 0
-		if !c.walkReports(dir, nil, bad, func(run *os.Root, file string, answers State) bool {
-			if count++; count > maxReportsPerDir || !c.take() {
-				return false
-			}
-			if r, st := c.report(run, answers, name); st == Read {
-				r.File = file
-				p.Reports = append(p.Reports, r)
-			} else {
-				bad[st]++
-			}
-			return true
-		}) {
-			gap(FromReports, Truncated, fmt.Sprintf("Not every report was read. At most %d are, last run name first.", maxReportsPerDir))
+	dir, source, order := root, FromDeck, "newest file first"
+	if !deck {
+		var st State
+		dir, st = c.dir(root, ".harness")
+		switch st {
+		case Read:
+			defer dir.Close()
+		case Absent, skipped:
+			p.NoReportFolder = true
+			return
+		default:
+			gap(FromReports, st, "The project's report folder was not read.")
+			return
 		}
-		// Absent here means it was listed and then gone, not that there was none.
-		for _, st := range []State{Absent, Invalid, Unreadable, Unsupported, Refused, Truncated} {
-			if n := bad[st]; n > 0 {
-				gap(FromReports, st, plural(n, "report or folder was", "reports or folders were")+" not used.")
-			}
+		source, order = FromReports, "last run name first"
+	}
+	bad := map[State]int{}
+	count := 0
+	visit := func(run *os.Root, file string, answers State) bool {
+		if count++; count > maxReportsPerDir || !c.take() {
+			return false
 		}
-	case Absent:
-		p.NoReportFolder = true
-	default:
-		gap(FromReports, st, "The project's report folder was not read.")
+		if r, st := c.report(run, answers, name); st == Read {
+			r.File = file
+			p.Reports = append(p.Reports, r)
+		} else {
+			bad[st]++
+		}
+		return true
+	}
+	complete := false
+	if deck {
+		complete = c.newest(dir, bad, visit)
+	} else {
+		complete = c.walkReports(dir, nil, bad, visit)
+	}
+	if !complete {
+		gap(source, Truncated, fmt.Sprintf("Not every report was read. At most %d are, %s.", maxReportsPerDir, order))
+	}
+	// Absent here means it was listed and then gone, not that there was none.
+	for _, st := range []State{Absent, Invalid, Unreadable, Unsupported, Refused, Truncated} {
+		if n := bad[st]; n > 0 {
+			gap(source, st, plural(n, "report or folder was", "reports or folders were")+" not used.")
+		}
 	}
 	// The dashboard shows one of two reports that claim the same run. Here
 	// neither can be trusted to be the live question, so neither wins. Another
@@ -300,27 +374,78 @@ func (c *collector) reports(root *os.Root, name string, p *Facts) {
 			r.fail(Ambiguous, fmt.Sprintf("%d report files claim this same run.", n))
 		}
 	}
-	undated := 0
+	undated, foreign, elsewhere := 0, 0, 0
 	for _, r := range p.Reports {
 		switch {
+		case deck && r.elsewhere:
+			elsewhere++
+		case deck && r.Foreign:
+			foreign++
 		case r.Unresolved != "": // even if it says archived, that is not reliable
-			gap(FromReports, r.unresolvedState, r.Unresolved)
+			gap(source, r.unresolvedState, r.Unresolved)
 		case r.answersState != Read:
 			gap(FromAnswers, r.answersState, "Answers beside a report could not be matched to its questions.")
 		case r.has(Unknown):
 			gap(FromAnswers, Ambiguous, "A question or its recorded answer could not be read reliably.")
 		}
 		if r.Cut {
-			gap(FromReports, Truncated, "A report has more questions than were read.")
+			gap(source, Truncated, "A report has more questions than were read.")
 		}
 		if !r.Foreign && (r.Created.IsZero() || r.Created.After(c.Until)) {
 			undated++
 		}
 	}
+	if foreign > 0 {
+		gap(source, Ambiguous, plural(foreign, "report was not used, because its project name is", "reports were not used, because their project name is")+" missing or unclear.")
+	}
+	if elsewhere > 0 {
+		gap(source, Elsewhere, plural(elsewhere, "report was not used, because it names", "reports were not used, because they name")+" another project.")
+	}
 	if undated > 0 {
 		gap(FromDates, Ambiguous, plural(undated, "report has", "reports have")+" no usable date.")
 	}
 	slices.SortStableFunc(p.Reports, func(a, b Report) int { return b.Created.Compare(a.Created) })
+}
+
+// Run names in Deck's folder need not be dates. Look at file dates first,
+// then open only the newest reports, walking each path without links again.
+func (c *collector) newest(root *os.Root, bad map[State]int, visit func(*os.Root, string, State) bool) bool {
+	type candidate struct {
+		file    string
+		answers State
+		when    time.Time
+	}
+	var list []candidate
+	all := c.walkReports(root, nil, bad, func(dir *os.Root, file string, answers State) bool {
+		if fi, err := dir.Lstat("report.json"); err != nil {
+			bad[failure(err)]++
+		} else if !plain(fi) {
+			bad[Refused]++
+		} else {
+			list = append(list, candidate{file, answers, fi.ModTime()})
+		}
+		return true
+	})
+	slices.SortStableFunc(list, func(a, b candidate) int { return b.when.Compare(a.when) })
+	for i, x := range list {
+		if i >= maxReportsPerDir || c.expired() {
+			return false
+		}
+		parts := strings.Split(x.file, "/")
+		dir, st := c.dir(root, parts[:len(parts)-1]...)
+		if st != Read {
+			bad[st]++
+			continue
+		}
+		more := visit(dir, x.file, x.answers)
+		if dir != root {
+			dir.Close()
+		}
+		if !more {
+			return false
+		}
+	}
+	return all
 }
 
 // walkReports visits report folders in descending name order, because a run
@@ -352,6 +477,9 @@ func (c *collector) walkReports(dir *os.Root, at []string, bad map[State]int, vi
 			bad[Truncated]++
 		case e.IsDir():
 			sub, st := c.dir(dir, e.Name())
+			if st == skipped {
+				continue
+			}
 			if st != Read {
 				bad[st]++
 				continue
@@ -405,6 +533,7 @@ func (c *collector) report(dir *os.Root, missing State, project string) (Report,
 		return Report{}, Unsupported
 	case rep.Project != project:
 		foreign.fail(Ambiguous, "The report names a different project than the one it was found under.")
+		foreign.elsewhere = rep.Project != ""
 		return foreign, Read
 	}
 	r := Report{

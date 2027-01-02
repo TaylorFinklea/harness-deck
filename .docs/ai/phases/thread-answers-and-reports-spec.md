@@ -171,7 +171,8 @@ hdeck thread add --name Garden --checkout ~/git/garden --deck-reports garden
 folder `garden` in Deck's report folder, and uses only reports there that also call their project exactly `garden`.
 
 If the flag is left out and Deck's folder has one with the same name as the checkout, `add` says so and prints the flag to
-use. It looks for that one name, lists nothing else and reads nothing.
+use. It looks for that one name, shows no other and opens no report. To get the spelling right, it goes through the names in
+Deck's folder: on a Mac, `Garden` opens `garden` too, and then no report there would match.
 
 | Case | What happens |
 | --- | --- |
@@ -305,3 +306,37 @@ The repairs of 1a and change 1b, again both reviewers, one round.
 - Rejected: a page that Thread opened takes an answer to another question on it. That is so on purpose, see above.
 - Left as a limit: a question from before the update whose raw text has parts that Deck does not show, such as an empty
   title, answered after it and dropped before Thread's next check, can end as Unclear instead of answered.
+
+The repairs of both, and change 2, again both reviewers, one round.
+
+- Adopted for the answers: a start of Deck while the answers cannot be read does not announce what was open already. Thread
+  does not take an answer without words for a question that is gone, if Deck does not trust it. The phone's text no longer
+  says "Answered" to both of two questions with one id.
+- Adopted for Deck's folder: a folder that is or was Deck's own inside a checkout stays apart for good, also after
+  `central_dir` changed or the folder was taken back. Thread saves its place for that. A new `central_dir` inside the folder
+  that was agreed to is not read either. A copy that left Deck's folder does not hide the checkout's copy. Two files of one
+  run put the checkout's copy in doubt. A report that moves to Deck's folder shows once. A report that clearly names another
+  project hides nothing, so it does not keep gone reports alive. Taking a folder back also removes its identifiers from what
+  was said about other items.
+- Rejected: a report file that is replaced by a link to another report with the same project, run and question, after Thread
+  made its link. Whoever can do that can write the same words into the file, and the answer still goes beside the file that
+  was named. And entries that an earlier build read from Deck's folder inside a checkout: no release had Thread.
+- Left as a limit, in the guide: over 200 reports in Deck's folder, the checkout's copy of an older one is shown as it is.
+- A change to the plan: to take a folder's name as the disk spells it, the command goes through the names in Deck's folder.
+  It shows no other one.
+
+These repairs, both reviewers, until neither had more than corner cases of a Deck folder inside a checkout.
+
+- Adopted: nothing is taken from a damaged answers file, in the list and for announcements. The report's own page shows what
+  it can read of one, as before. Thread does not take an archived report for one that waits. Deck's folder stays apart also
+  if it did not exist yet when Thread looked, if it is made during a check, or if it was inside the folder that was agreed
+  to. A path that leads nowhere any more does not stop the other projects.
+- Rejected: `central_dir` as a link that leads nowhere. Deck cannot publish through such a link.
+- Rejected: a former Deck folder that somebody also renames inside the checkout is read. It is then a report folder of the
+  checkout like any other, and only reports that name this project are used. And an answer in the checkout's copy stays
+  "Answered" if two files of its run are in Deck's folder: that copy has this answer, and Coverage names the two files.
+- Left as a limit: an answer without wording in a report that waits, and is archived later, is "not known" to agents, because
+  archiving writes the file. The other way round, an agent could be told that it counts for words the owner never saw. A
+  folder inside a checkout that was `central_dir` itself before the owner agreed to it stays unread.
+- Left as a limit: a report that moved to Deck's folder before that folder was added shows its old place as "not there any
+  more" for up to a week, beside the new one.

@@ -62,7 +62,8 @@ func TestThreadLinksToTheExactQuestion(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, seeds := manifest.Asked(rep.Blocks[1]), thread.RunKey("reports/seeds/report.json", "garden", "seeds")
-	link := s.threadReport(shown, seeds, 2, list)
+	folder := filepath.Join(shown, ".harness")
+	link := s.threadReport(folder, seeds, 2, list)
 	before, seal, ok := strings.Cut(strings.TrimSuffix(link, "#sec-2"), "?thread=")
 	if before != "http://127.0.0.1:7420/r/garden/seeds" || !ok || len(seal) != 64 || !strings.HasSuffix(link, "#sec-2") {
 		t.Error(link)
@@ -82,8 +83,8 @@ func TestThreadLinksToTheExactQuestion(t *testing.T) {
 		t.Error(w.Code)
 	}
 	for name, link := range map[string]string{
-		"another section": s.threadReport(shown, seeds, 1, list),
-		"other words":     s.threadReport(shown, seeds, 2, strings.Repeat("0", 64)),
+		"another section": s.threadReport(folder, seeds, 1, list),
+		"other words":     s.threadReport(folder, seeds, 2, strings.Repeat("0", 64)),
 		"no seal":         "/r/garden/seeds?thread=",
 	} {
 		if w := open(link); w.Code != http.StatusConflict || strings.Contains(w.Body.String(), "list") {
@@ -91,13 +92,13 @@ func TestThreadLinksToTheExactQuestion(t *testing.T) {
 		}
 	}
 	for name, got := range map[string]string{
-		"a copy that Deck does not show": s.threadReport(hidden, seeds, 2, list),
-		"no question":                    s.threadReport(shown, seeds, 0, list),
-		"no words":                       s.threadReport(shown, seeds, 2, ""),
-		"another report":                 s.threadReport(shown, thread.RunKey("reports/seeds/report.json", "garden", "beans"), 2, list),
-		"another project":                s.threadReport(shown, thread.RunKey("reports/seeds/report.json", "beans", "seeds"), 2, list),
-		"another place":                  s.threadReport(shown, thread.RunKey("backup/seeds/report.json", "garden", "seeds"), 2, list),
-		"a folder with a longer name":    s.threadReport(shown+"-old", seeds, 2, list),
+		"a copy that Deck does not show": s.threadReport(filepath.Join(hidden, ".harness"), seeds, 2, list),
+		"no question":                    s.threadReport(folder, seeds, 0, list),
+		"no words":                       s.threadReport(folder, seeds, 2, ""),
+		"another report":                 s.threadReport(folder, thread.RunKey("reports/seeds/report.json", "garden", "beans"), 2, list),
+		"another project":                s.threadReport(folder, thread.RunKey("reports/seeds/report.json", "beans", "seeds"), 2, list),
+		"another place":                  s.threadReport(folder, thread.RunKey("backup/seeds/report.json", "garden", "seeds"), 2, list),
+		"a folder with a longer name":    s.threadReport(filepath.Join(shown+"-old", ".harness"), seeds, 2, list),
 	} {
 		if got != "" {
 			t.Errorf("%s: %s", name, got)
@@ -106,7 +107,7 @@ func TestThreadLinksToTheExactQuestion(t *testing.T) {
 	// Someone else's report in the same folder is not the one that Thread read there.
 	other := write(strings.TrimPrefix(shown, root)+"/.harness/reports/other/report.json", strings.Replace(threadQuestions, `"project":"garden"`, `"project":"other"`, 1))
 	s.tick(watchState{})
-	if got := s.threadReport(shown, seeds, 2, list); len(s.store.Entries()) != 2 || got != link {
+	if got := s.threadReport(folder, seeds, 2, list); len(s.store.Entries()) != 2 || got != link {
 		t.Errorf("%d reports, %s", len(s.store.Entries()), got)
 	}
 	if err := os.RemoveAll(filepath.Dir(other)); err != nil {
@@ -122,7 +123,7 @@ func TestThreadLinksToTheExactQuestion(t *testing.T) {
 	if e := s.store.Entries(); len(e) != 1 || e[0].Path != backup {
 		t.Fatalf("Deck has to show the copy here: %+v", e)
 	}
-	if got := s.threadReport(shown, seeds, 2, list); got != "" {
+	if got := s.threadReport(folder, seeds, 2, list); got != "" {
 		t.Errorf("an answer would go to a copy: %s", got)
 	}
 	// Nor if the copy is only a link to the same file, because answers are kept beside the link.
@@ -138,7 +139,7 @@ func TestThreadLinksToTheExactQuestion(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.tick(watchState{})
-	if got := s.threadReport(shown, seeds, 2, list); got != link {
+	if got := s.threadReport(folder, seeds, 2, list); got != link {
 		t.Error(got)
 	}
 	facts, err := checkoutsource.Collect(t.Context(), shown, checkoutsource.Interval{From: time.Now().Add(-time.Hour), Until: time.Now()})
@@ -204,7 +205,7 @@ func TestThreadLinksToTheExactQuestion(t *testing.T) {
 	if w := open(link); w.Code != http.StatusConflict {
 		t.Errorf("it opened another report of the same name: %d", w.Code)
 	}
-	if got := s.threadReport(shown, seeds, 2, list); got != "" {
+	if got := s.threadReport(folder, seeds, 2, list); got != "" {
 		t.Error(got)
 	}
 	if w := open("/r/garden/seeds"); w.Code != http.StatusOK {
@@ -231,7 +232,7 @@ func TestThreadLinksWithoutReadingAReport(t *testing.T) {
 	}
 	got := make(chan string, 1)
 	go func() {
-		got <- s.threadReport(garden, thread.RunKey("reports/seeds/report.json", "garden", "seeds"), 2, "words")
+		got <- s.threadReport(filepath.Join(garden, ".harness"), thread.RunKey("reports/seeds/report.json", "garden", "seeds"), 2, "words")
 	}()
 	select {
 	case link := <-got:
@@ -348,5 +349,40 @@ func TestThreadIsOffByDefault(t *testing.T) {
 	cfg := config.Default()
 	if cfg.Thread.Enabled {
 		t.Error("it is on")
+	}
+}
+
+func TestDeckFolderLinkOpensOnlyItsCopy(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	central := filepath.Join(root, "real", "central")
+	link := filepath.Join(root, "link")
+	dir := filepath.Join(central, "garden")
+	file := filepath.Join(dir, "seeds/report.json")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0700), os.Symlink(filepath.Dir(central), link), os.WriteFile(file, []byte(threadQuestions), 0600)); err != nil {
+		t.Fatal(err)
+	}
+	s := newTestServerFull(t, config.Config{CentralDir: filepath.Join(link, "central"), Port: 7420, Bind: "127.0.0.1"})
+	s.tick(watchState{})
+	rep, _, err := s.store.Get("garden", "seeds")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := thread.RunKey("seeds/report.json", "garden", "seeds")
+	asked := manifest.Asked(rep.Blocks[1])
+	addr := s.threadReport(dir, run, 2, asked)
+	if !strings.HasSuffix(addr, "#sec-2") || s.threadReport(dir+"-other", run, 2, asked) != "" {
+		t.Fatalf("wrong link %q", addr)
+	}
+	u, err := url.Parse(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, u.RequestURI(), nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Which list?") {
+		t.Error(w.Code, w.Body.String())
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TaylorFinklea/harness-deck/internal/config"
 	"github.com/TaylorFinklea/harness-deck/internal/connect"
 	"github.com/TaylorFinklea/harness-deck/internal/manifest"
 	"github.com/TaylorFinklea/harness-deck/internal/store"
@@ -25,7 +26,7 @@ import (
 // cannot start never stops the dashboard. It tries again, because during a restart the
 // old process may hold the folder for a moment.
 func (s *Server) serveThread(ctx context.Context) {
-	app := &thread.App{Dir: s.cfg.ThreadDir(), Read: threadsource.Read, Report: s.threadReport}
+	app := &thread.App{Dir: s.cfg.ThreadDir(), CentralDir: config.Expand(s.cfg.CentralDir), Read: threadsource.Read, Report: s.threadReport}
 	last := ""
 	for ctx.Err() == nil {
 		if err := thread.Serve(ctx, app); err != nil && ctx.Err() == nil && err.Error() != last {
@@ -47,24 +48,41 @@ func (s *Server) expireThread(ctx context.Context) {
 }
 
 // threadReport is the address of one question, if the dashboard shows the very report
-// that Thread read in this checkout, and not another one of the same name. It reads no
+// that Thread read in this folder, and not another one of the same name. It reads no
 // report. The address says which question it is for, and the dashboard opens only that.
-func (s *Server) threadReport(checkout, run string, section int, asked string) string {
+func (s *Server) threadReport(folder, run string, section int, asked string) string {
 	if section < 1 || asked == "" {
 		return ""
 	}
-	const folder = "/.harness/"
+	// Match the name before looking up any paths on disk.
 	for _, e := range s.store.Entries() {
-		i := strings.LastIndex(e.Path, folder)
-		if i < 0 || e.Source != "project" {
+		var file string
+		switch e.Source {
+		case "central":
+			if filepath.Base(folder) != e.Project {
+				continue
+			}
+			base := filepath.Join(config.Expand(s.cfg.CentralDir), e.Project)
+			rel, err := filepath.Rel(base, e.Path)
+			if err != nil || !filepath.IsLocal(rel) {
+				continue
+			}
+			file = rel
+		case "project":
+			const prefix = "/.harness/"
+			i := strings.LastIndex(e.Path, prefix)
+			if i < 0 || filepath.Base(folder) != ".harness" {
+				continue
+			}
+			file = e.Path[i+len(prefix):]
+		default:
 			continue
 		}
-		file := e.Path[i+len(folder):]
 		if thread.RunKey(file, e.Project, e.Run) != run {
 			continue
 		}
 		path, err := threadPath(e)
-		if err != nil || path != filepath.Join(checkout, folder, file) {
+		if err != nil || path != filepath.Join(folder, file) {
 			continue
 		}
 		base := connect.ConsoleURL()

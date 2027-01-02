@@ -3,6 +3,7 @@ package thread
 import (
 	"cmp"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -702,8 +703,11 @@ func (g *pager) row(p *Project, r *Record) *Row {
 	w := g.words[r]
 	out := &Row{ID: r.ID, Type: r.Kind, Kind: kindWords[r.Kind], From: map[string]string{Report: "Deck report"}[r.Who], Title: heading(r.Title), Nearby: r.Nearby, Refs: slices.Clone(r.Refs), Was: r.Earlier, p: p, r: r}
 	out.From = cmp.Or(out.From, r.Who)
-	if s := p.source(r.Source); s != nil && s.Kind == checkout && count(p.Sources, func(s *Source) bool { return s.Kind == checkout }) > 1 {
-		out.Place = s.Label
+	if s := p.source(r.Source); s != nil && s.Kind != conversation && p.several(s.Kind) {
+		out.Place = filepath.Base(s.Path) // the name that it has in Deck
+		if s.Kind == checkout {
+			out.Place = s.Label
+		}
 	}
 	if !r.At.IsZero() {
 		if r.Day {
@@ -808,7 +812,11 @@ func (g *pager) row(p *Project, r *Record) *Row {
 	}
 	if (r.Kind == Decision || r.Kind == Question) && r.Settled == "" && r.Gone.IsZero() && !r.Unchecked && !r.Stale && g.app.Report != nil {
 		if s := p.source(r.Source); s != nil && g.trouble[s.ID] == "" {
-			out.Deck = g.app.Report(s.Path, r.Run, r.Section, r.Asked)
+			folder := s.Path
+			if s.Kind == checkout {
+				folder = filepath.Join(folder, ".harness")
+			}
+			out.Deck = g.app.Report(folder, r.Run, r.Section, r.Asked)
 		}
 	}
 	return out
@@ -1008,6 +1016,9 @@ func (g *pager) cover(p *Project, v *ProjectView) *Row {
 			gaps = append(gaps, why)
 		}
 	}
+	if !p.hasDeck() {
+		v.Read[0].Notes = append(v.Read[0].Notes, "Reports in Deck's own folder are not read. To include them, add this project again with --deck-reports and its name in Deck.")
+	}
 	if v.Lead == "" {
 		gaps = append(gaps, "no conversation added")
 	}
@@ -1021,7 +1032,7 @@ func (g *pager) cover(p *Project, v *ProjectView) *Row {
 	row := &Row{ID: "cover-" + p.ID, Group: inCover, Title: cmp.Or(v.Limit, "Sources checked"), Can: map[string]string{}, p: p}
 	for _, s := range p.Sources {
 		if why := s.outdated(g.now, g.loc); why != "" && row.Old == "" {
-			if row.Old = why; v.has(s.Label) {
+			if row.Old = why; p.several(checkout) {
 				row.Place = s.Label
 			}
 			row.Can["r"] = map[bool]string{true: "Message lead", false: "Message agent"}[v.Lead != ""]
@@ -1038,7 +1049,7 @@ func (g *pager) cover(p *Project, v *ProjectView) *Row {
 	return row
 }
 
-// has says that the project has several checkouts, so that each has to be named.
-func (v *ProjectView) has(label string) bool {
-	return count(v.Read, func(r ReadView) bool { return r.Label != "Conversation" }) > 1 && label != ""
+// several says that a project has more than one of a kind, so that each has to be named.
+func (p *Project) several(kind string) bool {
+	return count(p.Sources, func(s *Source) bool { return s.Kind == kind }) > 1
 }

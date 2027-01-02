@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -30,6 +31,8 @@ type observation struct {
 	under   string // the enrollment that allowed it, see Source.Enrolled
 	records []*Record
 	full    map[string]bool
+	pairs   map[string]string               // RunKey to project and run, even for a report without questions
+	vague   map[string]bool                 // project and run of those that say nothing certain
 	runs    map[string]bool                 // the reports that were read, and whether all they ask was
 	unread  map[string]bool                 // those of them whose answers are not known
 	filed   map[string]checkoutsource.Given // the answers to questions, also if none asks them
@@ -47,15 +50,15 @@ type observation struct {
 func failed(source, why string) observation { return observation{source: source, problem: why} }
 
 // observe reads one source, and checks its identity before and after.
-func (a *App) observe(ctx context.Context, s *Source, before, now time.Time) observation {
+func (a *App) observe(ctx context.Context, s *Source, before, now time.Time, exclude []string) observation {
 	if why := s.verify(a.host()); why != "" {
 		return failed(s.ID, why)
 	}
 	ctx, cancel := context.WithTimeout(ctx, sourceLimit)
 	defer cancel()
 	var o observation
-	if s.Kind == checkout {
-		o = observeCheckout(ctx, s, before, now)
+	if s.Kind != conversation {
+		o = observeFolder(ctx, s, before, now, exclude)
 	} else {
 		o = a.observeConversation(ctx, s, now)
 	}
@@ -142,16 +145,16 @@ func (a *App) observeConversation(ctx context.Context, s *Source, now time.Time)
 	return o
 }
 
-// observeCheckout reads the board, the reports kept in the checkout and the local
-// Git logs. Central reports are not enrolled, so they are not read.
-func observeCheckout(ctx context.Context, s *Source, before, now time.Time) observation {
+// A folder in Deck has reports only. Its name need not match a checkout.
+func observeFolder(ctx context.Context, s *Source, before, now time.Time, exclude []string) observation {
 	info, err := os.Lstat(s.Path)
-	if err != nil {
-		return failed(s.ID, "The checkout is missing or not readable.")
+	if err != nil || !s.matches(info) {
+		return failed(s.ID, "The folder is missing or changed.")
 	}
-	facts, err := checkoutsource.Collect(ctx, s.Path, checkoutsource.Interval{From: now.Add(-keep), Until: now})
-	if err != nil || !facts.Is(info) {
-		return failed(s.ID, "The checkout could not be read, or changed while it was.")
+	input := checkoutsource.Input{Deck: s.Kind == deckReports, Exclude: exclude, Want: info}
+	facts, err := input.Collect(ctx, s.Path, checkoutsource.Interval{From: now.Add(-keep), Until: now})
+	if err != nil {
+		return failed(s.ID, "The folder could not be read, or changed while it was.")
 	}
 	read := facts.Board.State == checkoutsource.Read
 	o := observation{source: s.ID, runs: map[string]bool{}, unread: map[string]bool{}, filed: map[string]checkoutsource.Given{}, full: map[string]bool{board: read, reports: !facts.NoReportFolder}}
@@ -163,6 +166,8 @@ func observeCheckout(ctx context.Context, s *Source, before, now time.Time) obse
 		case g.Source == checkoutsource.FromGit:
 		case g.Source == checkoutsource.FromBoard:
 			o.partial = o.partial || g.State != checkoutsource.Absent // many projects have none
+		case g.State == checkoutsource.Elsewhere: // it can look like a gap, but hides nothing of this project
+			o.partial = true
 		default:
 			o.full[reports], o.partial = false, true
 		}
@@ -173,7 +178,85 @@ func observeCheckout(ctx context.Context, s *Source, before, now time.Time) obse
 		o.board(s.ID, facts.Board, now.Location())
 	}
 	o.reports(facts.Reports, now)
+	o.pairs, o.vague = map[string]string{}, map[string]bool{}
+	for _, r := range facts.Reports {
+		if pair := opaque("pair", r.Project, r.Run); r.Foreign {
+			continue
+		} else if r.Unresolved != "" {
+			o.vague[pair] = true
+		} else {
+			o.pairs[RunKey(r.File, r.Project, r.Run)] = pair
+		}
+	}
+	if input.Deck {
+		for _, r := range o.records {
+			r.Pair = o.pairs[r.Run]
+		}
+	}
 	return o
+}
+
+// preferDeck leaves one copy of a run that is in both folders, which is Deck's own, as in
+// Deck. If nothing of Deck's folder could be read, one that is known from an earlier check
+// counts too, and any other copy is in doubt. So is a copy of a run that is not certain there.
+func (p *Project) preferDeck(seen []observation) {
+	if !p.hasDeck() {
+		return
+	}
+	local := map[string]string{}
+	copies := map[string]*Source{}
+	doubt, unsure := map[string]bool{}, map[string]bool{}
+	for _, o := range seen {
+		s := p.source(o.source)
+		if s == nil {
+			continue
+		}
+		if s.Kind != deckReports {
+			for run, pair := range o.pairs {
+				local[run] = pair
+			}
+			continue
+		}
+		for _, pair := range o.pairs {
+			copies[pair] = s
+		}
+		for pair := range o.vague {
+			doubt[pair] = true
+		}
+		if o.problem != "" {
+			unsure[filepath.Base(s.Path)] = true
+		}
+	}
+	for _, r := range p.Records {
+		if s := p.source(r.Source); r.Pair == "" || !r.Unchecked || !r.Gone.IsZero() || s.Kind != deckReports {
+			continue
+		} else if s.Problem != "" {
+			copies[r.Pair] = s
+		} else {
+			doubt[r.Pair] = true
+		}
+	}
+	const note = "For reports in both folders, only the copy in Deck's own folder is shown."
+	p.Records = slices.DeleteFunc(p.Records, func(r *Record) bool {
+		if r.Part != reports {
+			return false
+		}
+		s := p.source(r.Source)
+		if s.Kind != checkout {
+			return false
+		}
+		r.Pair = cmp.Or(local[r.Run], r.Pair) // it may move to Deck's folder
+		if deck := copies[r.Pair]; deck != nil {
+			if !slices.Contains(deck.Notes, note) {
+				deck.Notes = append(deck.Notes, note)
+			}
+			return true
+		}
+		if unsure[filepath.Base(s.Path)] || doubt[r.Pair] {
+			r.Unchecked = true
+		}
+		return false
+	})
 }
 
 // limit keeps what matters most if there is too much from one source. What was

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"flag"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -153,4 +154,151 @@ func TestAConversationIsFoundByItsID(t *testing.T) {
 	if got, err := conversationFile("~/x.jsonl"); err != nil || got != filepath.Join(home, "x.jsonl") {
 		t.Error(got, err)
 	}
+}
+
+type atConsent func()
+
+func (f atConsent) Read(p []byte) (int, error) {
+	f()
+	return copy(p, "yes\n"), io.EOF
+}
+
+func TestDeckConsentAndList(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &thread.App{Dir: filepath.Join(root, "thread"), CentralDir: filepath.Join(root, "link")}
+	central := filepath.Join(root, "central")
+	dir := filepath.Join(central, "garden")
+	checkout := filepath.Join(root, "code/garden")
+	for _, d := range []string{checkout, dir, filepath.Join(central, "two"), filepath.Join(central, "three"), filepath.Join(central, "four"), filepath.Join(central, ".hidden"), filepath.Join(root, "second")} {
+		if err := os.MkdirAll(d, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(os.Symlink(central, app.CentralDir), os.Symlink(dir, filepath.Join(central, "alias"))); err != nil {
+		t.Fatal(err)
+	}
+	base := []string{"--name", "Garden", "--checkout", checkout}
+	args := append(base, "--deck-reports", "garden")
+	var out strings.Builder
+	add := func(args []string, answer string, terminal bool) error {
+		out.Reset()
+		return threadAdd(app, args, strings.NewReader(answer), terminal, &out)
+	}
+	if err := add(base, "no", true); err == nil || !strings.Contains(out.String(), "--deck-reports garden") {
+		t.Errorf("missing hint: %v, %s", err, out.String())
+	}
+	for _, name := range []string{"missing", "../central/garden", "garden/", ".hidden", "alias", "", "..", "garden\n"} {
+		if err := add(append(base, "--deck-reports", name), "yes", true); err == nil || errors.Is(err, flag.ErrHelp) || strings.Contains(out.String(), "Type yes") {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+	for _, terminal := range []bool{false, true} {
+		answer := "yes"
+		if terminal {
+			answer = "no"
+		}
+		if err := add(args, answer, terminal); err == nil {
+			t.Error("added without yes")
+		}
+		for _, s := range []string{dir, "reports that name their project “garden”, with your answers", "Every report in it is opened", "Only those that name “garden” are used", "If another project uses this name too"} {
+			if !strings.Contains(out.String(), s) {
+				t.Errorf("missing %q", s)
+			}
+		}
+	}
+	three := append(args, "--deck-reports", "two", "--deck-reports", "three")
+	if err := add(append(three, "--deck-reports", "four"), "yes", true); err == nil {
+		t.Error("accepted four")
+	}
+	if _, err := os.Stat(app.Dir); !os.IsNotExist(err) {
+		t.Fatal("saved without consent")
+	}
+	if err := add(three, "yes", true); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := threadList(app, &out); err != nil || !strings.Contains(out.String(), dir) {
+		t.Errorf("%v, %s", err, out.String())
+	}
+	if err := add([]string{"--name", "Second", "--checkout", filepath.Join(root, "second"), "--deck-reports", "garden"}, "yes", true); err == nil || !strings.Contains(err.Error(), "another project") {
+		t.Errorf("shared folder: %v", err)
+	}
+	if err := add(base, "yes", true); err != nil || !strings.Contains(out.String(), "deletes what it kept") || !strings.Contains(out.String(), dir) {
+		t.Errorf("%v, %s", err, out.String())
+	}
+}
+
+func TestDeckFolderSwappedAtConsent(t *testing.T) {
+	for _, link := range []bool{true, false} {
+		root, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		app := &thread.App{Dir: filepath.Join(root, "thread"), CentralDir: filepath.Join(root, "central")}
+		dir := filepath.Join(app.CentralDir, "garden")
+		repo := filepath.Join(root, "code")
+		if err := errors.Join(os.MkdirAll(dir, 0700), os.Mkdir(repo, 0700)); err != nil {
+			t.Fatal(err)
+		}
+		swapped := false
+		in := atConsent(func() {
+			if err := os.Rename(dir, dir+"-old"); err != nil {
+				t.Fatal(err)
+			}
+			if link {
+				err = os.Symlink(dir+"-old", dir)
+			} else {
+				err = os.Mkdir(dir, 0700)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			swapped = true
+		})
+		if err := threadAdd(app, []string{"--name", "Garden", "--checkout", repo, "--deck-reports", "garden"}, in, true, io.Discard); err == nil || !swapped {
+			t.Errorf("swapped %t, error %v", swapped, err)
+		}
+		if projects, err := app.Projects(); err != nil || len(projects) != 0 {
+			t.Errorf("%v, %v", projects, err)
+		}
+	}
+}
+
+func TestDeckFlagAndCheck(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &thread.App{Dir: filepath.Join(root, "thread"), CentralDir: filepath.Join(root, "central")}
+	dir := filepath.Join(app.CentralDir, "garden")
+	file := filepath.Join(dir, "seeds/report.json")
+	repo := filepath.Join(root, "worktree")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0700), os.Mkdir(repo, 0700), os.WriteFile(file, []byte(`{"schema":"harness-deck/report@1","id":"seeds","project":"garden","status":"awaiting-review","blocks":[{"type":"approval","id":"seed","prompt":"Buy seeds?"}]}`), 0600)); err != nil {
+		t.Fatal(err)
+	}
+	app.Report = func(folder, run string, section int, asked string) string {
+		if folder != dir || run != thread.RunKey("seeds/report.json", "garden", "seeds") || section != 1 || asked == "" {
+			t.Errorf("wrong target %q %q %d", folder, run, section)
+		}
+		return "link"
+	}
+	if err := threadAdd(app, []string{"--name", "Garden", "--checkout", repo, "--deck-reports", "garden"}, strings.NewReader("yes\n"), true, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	view, err := app.View()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range view.Projects[0].Rows {
+		if row.Title == "Buy seeds?" && row.Group == "need" && row.Deck == "link" {
+			return
+		}
+	}
+	t.Error("missing question or link")
 }

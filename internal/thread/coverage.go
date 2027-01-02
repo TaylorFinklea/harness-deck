@@ -82,6 +82,9 @@ func (s *Source) partly() (text, short string) {
 			return "some reports or answers not used", "Report gaps"
 		}
 	}
+	if s.Kind == deckReports {
+		return "some reports may be missing", "Report gaps"
+	}
 	return "some entries may be missing", "Board gaps"
 }
 
@@ -95,6 +98,8 @@ func (g *pager) source(s *Source) ReadView {
 		v.State, v.Bad = "last read "+g.stamp(s.Good)+". "+why, true
 	case s.Good.IsZero():
 		v.State, v.Bad = "not read yet", true
+	case s.Kind == deckReports:
+		v.State = "read " + g.stamp(s.Good)
 	case s.Kind == conversation:
 		v.State = "read " + g.stamp(s.Good)
 		if m := s.Missing; m.UserNewer {
@@ -124,9 +129,6 @@ func (g *pager) source(s *Source) ReadView {
 		v.State += ". " + upper(why)
 	}
 	v.Notes = append([]string{}, s.Notes...)
-	if s.Kind == checkout {
-		v.Notes = append(v.Notes, "Only reports that are saved in this folder are read, and not those in Deck's own folder.")
-	}
 	left := func(n int, one, many, why string) {
 		if n > 0 {
 			v.Notes = append(v.Notes, plural(n, one, many)+why)

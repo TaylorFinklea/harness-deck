@@ -63,9 +63,10 @@ type ReadFunc func(ctx context.Context, g Grant, from Checkpoint, since, until t
 type State struct {
 	Schema    string     `json:"schema"`
 	Projects  []*Project `json:"projects"`
-	Refreshed time.Time  `json:"refreshed"` // the last check that read anything
-	Before    time.Time  `json:"before"`    // the one before it, which “new” compares with
-	Acts      int        `json:"acts"`      // how many acts there ever were, for their numbers
+	Refreshed time.Time  `json:"refreshed"`       // the last check that read anything
+	Before    time.Time  `json:"before"`          // the one before it, which “new” compares with
+	Acts      int        `json:"acts"`            // how many acts there ever were, for their numbers
+	Apart     []string   `json:"apart,omitempty"` // what is or was Deck's folder inside a folder of a project, which does not read it
 }
 
 type Project struct {
@@ -85,19 +86,21 @@ type Totals struct {
 
 const (
 	checkout     = "checkout"
+	deckReports  = "deck-reports"
 	conversation = "conversation"
 	thread       = "thread" // the source of checks that this package suggests
 )
 
-// Source is one enrolled checkout or conversation. Its id covers its path and
+// Source is one enrolled folder or conversation. Its id covers its path and
 // identity, so another folder or thread in the same place is another source.
 type Source struct {
-	ID    string `json:"id"`
-	Kind  string `json:"kind"`
-	Label string `json:"label"`
-	Path  string `json:"path"` // of the checkout, never shown
-	Inode uint64 `json:"inode"`
-	Grant *Grant `json:"grant,omitempty"`
+	ID     string `json:"id"`
+	Kind   string `json:"kind"`
+	Label  string `json:"label"`
+	Path   string `json:"path"` // of the folder, never shown
+	Inode  uint64 `json:"inode"`
+	Device uint64 `json:"device,omitempty"` // with Inode, the identity of a Deck folder
+	Grant  *Grant `json:"grant,omitempty"`
 
 	// Enrolled is a random name of this very enrollment. A source that is added again
 	// gets a new one, so a read that began before is told apart from one that was
@@ -251,6 +254,7 @@ type Record struct {
 
 	Again   time.Time `json:"again,omitzero"`    // when it came back after a full read did not have it
 	Earlier []string  `json:"earlier,omitempty"` // the ids it had while its words were others
+	Pair    string    `json:"pair,omitempty"`    // project and run, across folders
 	Run     string    `json:"run,omitempty"`     // the RunKey of the report it is from
 	Section int       `json:"section,omitempty"` // of that report, if it is a question
 	Asked   string    `json:"asked,omitempty"`   // names exactly that question, with all it says
@@ -305,6 +309,10 @@ func (r *Record) waits() bool {
 		return r.Gone.IsZero()
 	}
 	return false
+}
+
+func (p *Project) hasDeck() bool {
+	return slices.ContainsFunc(p.Sources, func(s *Source) bool { return s.Kind == deckReports })
 }
 
 func (p *Project) source(id string) *Source {
@@ -371,7 +379,7 @@ func digest(parts ...string) string {
 }
 
 // RunKey names a report exactly, and says nothing itself.
-// The file is its place below .harness, with slashes.
+// The file is its place below its report folder, with slashes.
 func RunKey(file, project, run string) string { return digest("run", file, project, run) }
 
 // opaque is a short id that says nothing about what it stands for.
@@ -408,7 +416,7 @@ func (st *State) sound() bool {
 			return false
 		}
 		for n, s := range p.Sources {
-			if s == nil || !once(s.ID) || s.Path == "" || s.Enrolled == "" || s.Kind != checkout && (s.Kind != conversation || n == 0) ||
+			if s == nil || !once(s.ID) || s.Path == "" || s.Enrolled == "" || s.Kind != checkout && (n == 0 || s.Kind != conversation && s.Kind != deckReports) ||
 				(s.Kind == conversation) != (s.Grant != nil) || s.Kind != conversation && (s.Lost || s.Checkpoint != Checkpoint{}) {
 				return false
 			}
@@ -448,8 +456,9 @@ func (f *folder) save(st *State) error {
 type Enrollment struct {
 	Name         string
 	Checkouts    []string // full paths. The lead runs in the first one
-	Conversation string   // full path of the lead's session file, or empty
-	Agreed       string   // to what Add deletes for it, see App.Leaves
+	DeckReports  []DeckFolder
+	Conversation string // full path of the lead's session file, or empty
+	Agreed       string // to what Add deletes for it, see App.Leaves
 }
 
 var (
@@ -469,16 +478,35 @@ func (e Enrollment) enroll(host, home string) (*Project, error) {
 	p := &Project{ID: opaque("project", strings.ToLower(name)), Name: name}
 	labels, inodes := map[string]bool{}, map[uint64]bool{}
 	for _, path := range e.Checkouts {
-		inode, why := pin(path)
+		info, why := pin(path)
 		if why != "" {
 			return nil, errors.New("a checkout " + why)
 		}
+		inode := info.Sys().(*syscall.Stat_t).Ino
 		label := checkoutsource.Clean(filepath.Base(path), 40)
 		if label == "" || labels[strings.ToLower(label)] || inodes[inode] {
 			return nil, errors.New("name each checkout once, and give their folders different names")
 		}
 		labels[strings.ToLower(label)], inodes[inode] = true, true
 		p.Sources = append(p.Sources, &Source{ID: opaque(checkout, p.ID, path, fmt.Sprint(inode)), Kind: checkout, Label: label, Path: path, Inode: inode})
+	}
+	if len(e.DeckReports) > maxRoots {
+		return nil, fmt.Errorf("name at most %d report folders in Deck", maxRoots)
+	}
+	for _, d := range e.DeckReports {
+		info, why := pin(d.Path)
+		if why != "" || d.info == nil || !os.SameFile(d.info, info) {
+			return nil, errors.New("the report folder changed. Nothing was added")
+		}
+		st := info.Sys().(*syscall.Stat_t)
+		if slices.ContainsFunc(p.Sources, func(s *Source) bool { return s.Kind == deckReports && s.Inode == st.Ino && s.Device == uint64(st.Dev) }) {
+			return nil, errors.New("name each report folder once")
+		}
+		p.Sources = append(p.Sources, &Source{
+			ID:   opaque(deckReports, p.ID, d.Path, fmt.Sprint(st.Dev), fmt.Sprint(st.Ino)),
+			Kind: deckReports, Label: "Deck reports for " + filepath.Base(d.Path),
+			Path: d.Path, Inode: st.Ino, Device: uint64(st.Dev),
+		})
 	}
 	if path := e.Conversation; path != "" {
 		day, file := filepath.Split(strings.TrimPrefix(path, filepath.Join(home, ".codex", "sessions")+"/"))
@@ -496,28 +524,28 @@ func (e Enrollment) enroll(host, home string) (*Project, error) {
 	return p, nil
 }
 
-// pin returns the identity of a checkout, or why its path cannot be used. A path
+// pin returns the identity of a folder, or why its path cannot be used. A path
 // with a link in it could lead somewhere else tomorrow.
-func pin(path string) (uint64, string) {
+func pin(path string) (os.FileInfo, string) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-		return 0, "needs a full, plain path"
+		return nil, "needs a full, plain path"
 	}
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return 0, "is missing or not readable"
+		return nil, "is missing or not readable"
 	}
 	if real != path {
-		return 0, "has a link in its path, name the real folder"
+		return nil, "has a link in its path, name the real folder"
 	}
 	info, err := os.Lstat(path)
 	if err != nil || !info.IsDir() {
-		return 0, "is not a folder"
+		return nil, "is not a folder"
 	}
-	st, ok := info.Sys().(*syscall.Stat_t)
+	_, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
-		return 0, "has no identity on this disk"
+		return nil, "has no identity on this disk"
 	}
-	return st.Ino, ""
+	return info, ""
 }
 
 // verify says why a source must not be read, or used as if it had been, now.
@@ -525,14 +553,22 @@ func (s *Source) verify(host string) string {
 	if s.Grant != nil && s.Grant.Host != host {
 		return "This computer had another name when this was added. Add it again to use it."
 	}
-	inode, why := pin(s.Path)
+	info, why := pin(s.Path)
 	switch {
 	case why != "":
+		if s.Kind == deckReports {
+			return "The report folder " + why + "."
+		}
 		return "The checkout " + why + "."
-	case inode != s.Inode:
+	case !s.matches(info):
 		return "Another folder is now at this path. Add it again to use it."
 	}
 	return ""
+}
+
+func (s *Source) matches(info os.FileInfo) bool {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && st.Ino == s.Inode && (s.Kind != deckReports || uint64(st.Dev) == s.Device)
 }
 
 // apart fails if the private folder is, or would be, inside a checkout, or if a
@@ -542,7 +578,7 @@ func apart(path string, projects []*Project) error {
 	if err != nil {
 		return err
 	}
-	bad := errors.New("Thread's own folder has to be outside every checkout")
+	bad := errors.New("Thread's own folder has to be outside every checkout and report folder")
 	above := func(child string, folder os.FileInfo) bool {
 		for d := child; ; d = filepath.Dir(d) {
 			if info, err := os.Stat(d); err == nil && os.SameFile(info, folder) {
@@ -562,4 +598,43 @@ func apart(path string, projects []*Project) error {
 		}
 	}
 	return nil
+}
+
+// DeckFolder is the real path and identity shown before asking for consent.
+type DeckFolder struct {
+	Path string
+	info os.FileInfo
+}
+
+// DeckFolder finds the folder of one project, with its name as Deck spells it. On a Mac,
+// Garden opens garden too, and then no report in it would match. It never names another one.
+func (a *App) DeckFolder(name string) (DeckFolder, error) {
+	if name == "" || strings.HasPrefix(name, ".") || strings.ContainsAny(name, "/\\") || checkoutsource.Clean(name, 255) != name {
+		return DeckFolder{}, errors.New("give --deck-reports one plain folder name without a leading dot")
+	}
+	missing := fmt.Errorf("there is no report folder named %q in Deck, or it is a link", name)
+	if a.CentralDir == "" {
+		return DeckFolder{}, missing
+	}
+	parent, err := filepath.EvalSymlinks(a.CentralDir)
+	if err != nil {
+		return DeckFolder{}, missing
+	}
+	if parent, err = filepath.Abs(parent); err != nil {
+		return DeckFolder{}, missing
+	}
+	info, err := os.Lstat(filepath.Join(parent, name))
+	if err != nil || !info.IsDir() {
+		return DeckFolder{}, missing
+	}
+	list, err := os.ReadDir(parent)
+	if err != nil {
+		return DeckFolder{}, missing
+	}
+	for _, e := range list {
+		if same, err := os.Lstat(filepath.Join(parent, e.Name())); strings.EqualFold(e.Name(), name) && err == nil && os.SameFile(same, info) {
+			return DeckFolder{Path: filepath.Join(parent, e.Name()), info: info}, nil
+		}
+	}
+	return DeckFolder{}, missing
 }

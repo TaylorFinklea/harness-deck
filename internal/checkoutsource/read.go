@@ -26,6 +26,7 @@ const (
 	Unreadable  State = "unreadable"
 	Unsupported State = "unsupported"
 	Refused     State = "refused"
+	Elsewhere   State = "elsewhere" // it was read, and is about another project
 	Truncated   State = "truncated"
 	Ambiguous   State = "ambiguous"
 )
@@ -57,6 +58,8 @@ const (
 // follows a link below an input root, and never reads a file that has a second
 // name, because that could be some other file under a borrowed one.
 type reader struct {
+	opened  func(string)
+	exclude []os.FileInfo // Deck's own folder, even under a different spelling
 	ctx     context.Context
 	left    int64
 	entries int
@@ -127,7 +130,7 @@ func OpenDir(path string) (*os.Root, string, error) {
 func (r *reader) dir(root *os.Root, parts ...string) (*os.Root, State) {
 	cur := root
 	for _, name := range parts {
-		next, st := openChild(cur, name)
+		next, st := r.openChild(cur, name)
 		if cur != root {
 			cur.Close()
 		}
@@ -139,10 +142,20 @@ func (r *reader) dir(root *os.Root, parts ...string) (*os.Root, State) {
 	return cur, Read
 }
 
-func openChild(parent *os.Root, name string) (*os.Root, State) {
+// A separate report folder is outside the checkout's scope.
+const skipped State = "skipped"
+
+func (r *reader) excluded(info os.FileInfo) bool {
+	return slices.ContainsFunc(r.exclude, func(dir os.FileInfo) bool { return os.SameFile(info, dir) })
+}
+
+func (r *reader) openChild(parent *os.Root, name string) (*os.Root, State) {
 	want, err := parent.Lstat(name)
 	if err != nil {
 		return nil, failure(err)
+	}
+	if r.excluded(want) {
+		return nil, skipped
 	}
 	if !want.IsDir() {
 		return nil, Refused
@@ -261,6 +274,9 @@ func (r *reader) open(dir *os.Root, name string) (*os.File, int64, State) {
 	if err != nil || !plain(got) || !os.SameFile(want, got) {
 		f.Close()
 		return nil, 0, Refused
+	}
+	if r.opened != nil {
+		r.opened(filepath.Join(dir.Name(), name))
 	}
 	return f, got.Size(), Read
 }

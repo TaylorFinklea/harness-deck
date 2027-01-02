@@ -364,7 +364,7 @@ func TestWhatIsClosedHereAndOpenElsewhereIsListed(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "Garden")
 	w.app.Report = func(dir, run string, section int, asked string) string {
-		if dir != w.conf[0].Checkouts[0] || section != 1 || len(asked) != 64 {
+		if dir != w.conf[0].Checkouts[0]+"/.harness" || section != 1 || len(asked) != 64 {
 			t.Errorf("asked about %s, %d", dir, section)
 		}
 		return map[string]string{RunKey("reports/r1/report.json", "garden", "r1"): "https://deck.example/r/garden/r1"}[run]
