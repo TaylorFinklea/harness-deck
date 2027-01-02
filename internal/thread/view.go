@@ -264,6 +264,8 @@ func (g *pager) doubt(p *Project, r *Record) string {
 		return "It is no longer on the board. That does not say it was done."
 	case !r.Gone.IsZero() && r.Part == reports && r.Note != "":
 		return "The report no longer asks for this. " + r.Note
+	case !r.Gone.IsZero() && r.Part == reports && r.State == reworded: // what else there is to say follows
+		return "The report no longer asks for this."
 	case !r.Gone.IsZero() && r.Part == reports:
 		return "The report no longer asks for this, and no answer is recorded."
 	case !r.Gone.IsZero():
@@ -773,11 +775,17 @@ func (g *pager) row(p *Project, r *Record) *Row {
 		say(doubt)
 		say(stale)
 	}
-	say(g.why(r))
+	other := r.State == reworded && r.Settled == ""
+	if other {
+		say("You answered it in Deck, but it had other words then.")
+	}
+	if !other || r.Gone.IsZero() {
+		say(g.why(r))
+	}
 	if w.last != nil && w.last.Kind == Copy && !w.closed && !g.copied(r) {
 		say("You copied a message about this on " + w.last.At.In(g.loc).Format("Jan 2") + ". Thread does not see if it was sent.")
 	}
-	if r.Was != "" && !r.Changed.IsZero() {
+	if r.Was != "" && !r.Changed.IsZero() && !other { // it would seem to be what was answered
 		say("It said before: “" + r.Was + "”")
 	}
 	say(r.Detail)
@@ -853,7 +861,7 @@ func (g *pager) why(r *Record) string {
 			return cmp.Or(covered, r.Note)
 		}
 		if r.State == reworded {
-			return join("You answered it in Deck, but it had other words then.", covered)
+			return covered
 		}
 		return join("No answer is recorded in Deck.", covered)
 	case Ask:
@@ -948,7 +956,7 @@ func (g *pager) finish(row *Row, v *ProjectView) {
 	}
 	parts := []string{p.Sources[0].Enrolled} // a page from before a removal shows nothing that counts
 	for _, x := range shown {
-		parts = append(parts, x.ID, x.Rev, x.words(), x.Nearby, fmt.Sprint(x.Cut, x.Gone.IsZero(), x.Settled, x.Again.UnixNano(), x.Due.Unix()))
+		parts = append(parts, x.ID, x.Rev, x.words(), x.Nearby, fmt.Sprint(x.Cut, x.Gone.IsZero(), x.Settled, x.State, x.Again.UnixNano(), x.Due.Unix()))
 		if x.Part == conversation { // a new date of a board or a report is no news
 			parts = append(parts, x.At.UTC().Format(time.RFC3339Nano))
 		}

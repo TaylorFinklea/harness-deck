@@ -236,7 +236,7 @@ func TestAnAnswerDoesNotCountForOtherWords(t *testing.T) {
 		"changed, then dropped":           {[]step{{"awaiting-review", metal, ""}, {"awaiting-review", rest, ""}}, true, "could not be used"},
 		"dropped":                         {[]step{{"awaiting-review", rest, ""}}, false, "there is an answer in Deck"},
 		"dropped, with its words":         {[]step{{"awaiting-review", rest, worded}}, false, "there is an answer in Deck"},
-		"changed and dropped, with them":  {[]step{{"awaiting-review", metal, worded}, {"awaiting-review", rest, worded}}, true, "no answer is recorded"},
+		"changed and dropped, with them":  {[]step{{"awaiting-review", metal, worded}, {"awaiting-review", rest, worded}}, true, "it had other words then"},
 		"closed without the answer":       {[]step{{"done", metal, none}}, true, "no answer is recorded"},
 		"changed, closed without it":      {[]step{{"awaiting-review", metal, ""}, {"done", metal, none}}, true, "no answer is recorded"},
 		"closed with one of another run":  {[]step{{"done", bed, foreign}}, true, "could not be used"},
@@ -456,7 +456,7 @@ func TestTheWordsOfAnAnswerDecide(t *testing.T) {
 						} else if got {
 							row := w.row(title)
 							text := strings.Join(append(row.Lines, row.Why), " ")
-							if row.Group != want || (row.Can["o"] != "") != (want == inNeed) || strings.Contains(text, mine) != (want == inNeed) {
+							if row.Group != want || (row.Can["o"] != "") != (want == inNeed) || !strings.Contains(text, mine) {
 								t.Errorf("%s: %q is in %s: %v, %q", when, title, row.Group, row.Can, text)
 							}
 						}
@@ -736,5 +736,74 @@ func TestAddingAgainDeletesOnlyWhatWasAgreedTo(t *testing.T) {
 	}
 	if !w.listed("Choose the seeds") {
 		t.Error("what stays was lost")
+	}
+}
+
+// What Thread says about an answer to other words is true, also after a second change and once
+// the report is finished. The words before the last change need not be those of the answer.
+func TestWhatIsSaidAboutAnEarlierAnswer(t *testing.T) {
+	t.Parallel()
+	const bed, mine = `{"type":"approval","id":"go","prompt":"Dig the bed"}`, "You answered it in Deck, but it had other words then."
+	dig := func(what string) string { return strings.Replace(bed, "the bed", what, 1) }
+	for name, tc := range map[string]struct {
+		checked bool // between the changes
+		row     string
+		first   string
+	}{
+		"each change was seen":  {true, "Dig the pond by", "The report no longer asks for this."},
+		"all between two looks": {false, "Dig the bed", "The report no longer asks for this."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, "Garden")
+			w.report("r1", "awaiting-review", "", bed)
+			w.init().refresh(time.Hour)
+			step := func(status, blocks string) {
+				w.at = w.at.Add(time.Minute)
+				if w.report("r1", status, "", blocks); tc.checked {
+					w.refresh(time.Hour)
+				}
+			}
+			step("awaiting-review", dig("the well"))
+			path := filepath.Join(w.conf[0].Checkouts[0], ".harness/reports/r1/responses.json")
+			w.write(path, `{"version":1,"project":"garden","run":"r1","responses":{"go":{"block":"go","value":"approved","at":"`+w.at.Format(time.RFC3339)+`","asked":`+dig("the well")+`}}}`)
+			step("awaiting-review", dig("the ditch"))
+			step("awaiting-review", dig("the pond"))
+			if tc.checked {
+				if r := w.row("Dig the pond"); r.Why != mine || strings.Contains(strings.Join(r.Lines, " "), "ditch") {
+					t.Errorf("%q, %q", r.Why, r.Lines)
+				}
+			}
+			if tc.checked { // a date in the words takes nothing of that away
+				step("awaiting-review", dig("the pond by 2026-12-29"))
+				if r := w.row("Dig the pond by"); r.Why != mine || !strings.Contains(strings.Join(r.Lines, " "), "It is due") {
+					t.Errorf("%q, %q", r.Why, r.Lines)
+				}
+			}
+			step("done", dig("the lake"))
+			w.refresh(time.Hour)
+			r := w.row(tc.row)
+			if text := strings.Join(r.Lines, " "); r.Why != tc.first || !strings.Contains(text, mine) || strings.Contains(text, "ditch") || strings.Contains(r.Why+text, "no answer") || strings.Contains(text, "It is due") {
+				t.Errorf("%q, %q", r.Why, r.Lines)
+			}
+		})
+	}
+}
+
+// A page that did not say yet that there is an answer to other words cannot close the item.
+func TestAnEarlierAnswerIsPartOfWhatIsShown(t *testing.T) {
+	t.Parallel()
+	const bed = `{"type":"approval","id":"go","prompt":"Dig the bed"}`
+	w := newWorld(t, "Garden")
+	w.report("r1", "awaiting-review", "", bed)
+	w.init().refresh(time.Hour)
+	path := filepath.Join(w.conf[0].Checkouts[0], ".harness/reports/r1/responses.json")
+	w.report("r1", "done", "", `{"type":"markdown","markdown":"Nothing else."}`)
+	w.write(path, "broken")
+	w.refresh(time.Hour)
+	before := w.row("Dig the bed").Shown
+	w.write(path, `{"version":1,"project":"garden","run":"r1","responses":{"go":{"block":"go","value":"approved","at":"2026-12-23T12:30:00-06:00","asked":`+strings.Replace(bed, "bed", "pond", 1)+`}}}`)
+	w.refresh(time.Hour)
+	if r := w.row("Dig the bed"); r.Shown == before || !strings.Contains(r.Why+strings.Join(r.Lines, " "), "it had other words then") {
+		t.Errorf("%v, %q, %q", r.Shown == before, r.Why, r.Lines)
 	}
 }

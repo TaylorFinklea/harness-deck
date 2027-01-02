@@ -305,7 +305,8 @@ The repairs of 1a and change 1b, again both reviewers, one round.
   text did not have the pills. A newer answer between two looks is news too.
 - Rejected: a page that Thread opened takes an answer to another question on it. That is so on purpose, see above.
 - Left as a limit: a question from before the update whose raw text has parts that Deck does not show, such as an empty
-  title, answered after it and dropped before Thread's next check, can end as Unclear instead of answered.
+  title, answered after it and dropped before Thread's next check, can end as Unclear, and as answered with other words.
+  Only a state that the unreleased build of step 1 saved can have such a question.
 
 The repairs of both, and change 2, again both reviewers, one round.
 
@@ -340,3 +341,9 @@ These repairs, both reviewers, until neither had more than corner cases of a Dec
   folder inside a checkout that was `central_dir` itself before the owner agreed to it stays unread.
 - Left as a limit: a report that moved to Deck's folder before that folder was added shows its old place as "not there any
   more" for up to a week, beside the new one.
+
+The acceptance review used the product, and found three sentences in Thread that were not true. They are corrected: "It said
+before" is left out where it seemed to quote what was answered. A question that left its report does not say "no answer is
+recorded" if there is one to other words. "Nothing changed" counts what a check shows for the first time, and what moved.
+It also saw a closed report come back. That was the demo's agent, which wrote it as waiting again. Deck does what the file
+says, as before: if an agent publishes a closed report as waiting again, it is back.

@@ -672,6 +672,9 @@ func (p *Project) merge(o observation, now time.Time) {
 			// An answer to other words says nothing about these.
 			given, filed := o.filed[id]
 			r.ended(read, filed && !given.Doubt && (given.Asked == "" || given.Asked == r.Asked), o.unread[r.Run] || given.Doubt)
+			if r.Settled == "" && given.Asked != "" {
+				r.State = reworded
+			}
 		}
 	}
 	// A board has no ids. If one item left and just one like it came, they are the
