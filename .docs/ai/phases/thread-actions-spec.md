@@ -42,7 +42,7 @@ What follows from it:
 - There is no documented way to take a message back. Before sending, Thread checks that the lead is running and its
   last turn has ended. If not, it offers Copy. If the lead gets busy in that moment, the message waits its turn.
 - The command shows the text in this Mac's process list for a moment. The build first tries Codex's app-server
-  connection over standard input instead (`thread/queue/add`, `internal/codexapp` is the precedent).
+  connection over standard input instead (`thread/queue/add`, a trial that is not on `main` had such a client in `internal/codexapp`).
 - Not tested: a real lead, any other Codex version, a session in a different account folder.
 
 ## Trust
@@ -150,8 +150,8 @@ This revision itself has not had a second review.
   link, and an answer sent from the page it opened, if that does not match any more.
 - **Unsaved words** are only in the page. The browser asks before they are lost. A reload does not bring them back,
   because browser storage outlives Harness Deck and another program could then answer on that port.
-- **Reports** are read only where they are saved in the project's folder. Reading Deck's own report folder would
-  widen what the owner agrees to, so it is their decision.
+- **Reports** were read only where they are saved in the project's folder. The owner has since decided to allow Deck's own
+  report folder as well, for the names that they give. `thread-answers-and-reports-spec.md` replaces this point.
 
 ## Color, January 1, 2027
 

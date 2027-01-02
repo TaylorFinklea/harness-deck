@@ -130,6 +130,10 @@ can be off. `hdeck thread remove` deletes at once.
 All of it is in `~/.harness/thread`, which only your account can open. `thread.dir` in the
 config names another folder.
 
+What you agreed to holds for these very folders on this computer. On a new computer, or after
+you clone a project again, copying `~/.harness/thread` is not enough. Add the projects again
+there. What you said in Thread does not move along.
+
 ## How it is protected
 
 Thread has a listener of its own on `127.0.0.1`, with a port that changes at every start. No
