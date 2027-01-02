@@ -410,7 +410,7 @@ func TestScanCacheInvalidatesOnResponsesChange(t *testing.T) {
 
 	// Write responses.json answering the ask (bumps its mtime).
 	resp := `{"run":"r1","project":"proj","updated":"2026-05-18T19:00:00Z",` +
-		`"responses":{"a1":{"block":"a1","value":"yes","at":"2026-05-18T19:00:00Z"}}}`
+		`"responses":{"a1":{"block":"a1","value":"yes","at":"` + time.Now().UTC().Format(time.RFC3339) + `"}}}`
 	if err := os.WriteFile(responsesPath, []byte(resp), 0o644); err != nil {
 		t.Fatal(err)
 	}

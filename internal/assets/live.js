@@ -23,15 +23,11 @@
   // typingInProgress guards the one user-hostile reload: an in-flight
   // agent heartbeating `live` telemetry rewrites report.json every few
   // seconds, and reloading mid-answer wipes whatever the user has typed
-  // into an ask. Focused input OR any non-empty draft defers the reload.
+  // into an ask. Focused input OR any non-empty draft or tick defers the reload.
   function typingInProgress() {
     var ae = document.activeElement;
     if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) return true;
-    var inputs = document.querySelectorAll('.hd-input');
-    for (var i = 0; i < inputs.length; i++) {
-      if (inputs[i].value && inputs[i].value.trim() !== '') return true;
-    }
-    return false;
+    return !!window.HDDrafts && window.HDDrafts();
   }
 
   // showPending surfaces a passive "tap to reload" chip instead of

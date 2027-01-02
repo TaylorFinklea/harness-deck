@@ -15,6 +15,7 @@ import (
 	"github.com/TaylorFinklea/harness-deck/internal/manifest"
 	"github.com/TaylorFinklea/harness-deck/internal/push"
 	"github.com/TaylorFinklea/harness-deck/internal/render"
+	"github.com/TaylorFinklea/harness-deck/internal/respond"
 	"github.com/TaylorFinklea/harness-deck/internal/server"
 )
 
@@ -56,6 +57,8 @@ func main() {
 		cmdContract(os.Args[2:])
 	case "mcp":
 		cmdMCP(os.Args[2:])
+	case "thread":
+		cmdThread(os.Args[2:])
 	case "alert", "alerts":
 		cmdAlert(os.Args[2:])
 	case "archify":
@@ -90,6 +93,7 @@ usage:
   harness-deck contract [--publishing]       print the embedded report contract
   harness-deck mcp                           start a stdio MCP server (optional)
   harness-deck alert <raise|inbox|note|resolve|list>  raise and work alerts
+  harness-deck thread [add|remove|list]      open Thread, or choose what it reads
   harness-deck archify import <file.html> --project <root> [--roadmap <sha256>]
   harness-deck archify roadmap --project <root>  show board hash and matching snapshot
   harness-deck status check <path>... | --all check project STATUS.md files
@@ -156,7 +160,7 @@ func cmdRender(args []string) {
 	if err != nil {
 		fatal("renderer", err)
 	}
-	html, err := r.Report(rep, nil, "")
+	html, err := r.Report(rep, respond.File{}, "")
 	if err != nil {
 		fatal("render", err)
 	}

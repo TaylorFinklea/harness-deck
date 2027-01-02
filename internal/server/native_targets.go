@@ -2,6 +2,7 @@ package server
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/TaylorFinklea/harness-deck/internal/alerts"
 	"github.com/TaylorFinklea/harness-deck/internal/manifest"
@@ -34,12 +35,34 @@ func reportTargets(e store.Entry, rep *manifest.Report, answers respond.File) []
 			continue
 		}
 		q, ok := peerQuestionFor(b)
-		if _, answered := answers.Responses[q.ID]; !ok || answered || counts[q.ID] != 1 {
+		if !ok || !answers.Open(rep, b) || counts[q.ID] != 1 {
 			continue
 		}
-		out = append(out, nativeTarget{Kind: "report", Project: e.Project, ID: e.Run, Block: q.ID, source: e.Dir})
+		out = append(out, nativeTarget{Kind: "report", Project: e.Project, ID: e.Run, Block: q.ID, source: e.Dir, again: askedAgain(answers, b)})
 	}
 	return out
+}
+
+// askedAgain names the words of a question that is open although it has an answer, and when
+// that was given.
+func askedAgain(answers respond.File, b manifest.Block) string {
+	answer, answered := answers.Responses[manifest.InteractiveID(b)]
+	if !answered {
+		return ""
+	}
+	return answer.At + " " + manifest.Asked(b)
+}
+
+// openAtStart says if Deck started while the answers could not be read, and t was open then with
+// the words that it has now. A question that nobody answered is not news for new words.
+func openAtStart(known map[nativeTarget]bool, t nativeTarget) bool {
+	for k := range known {
+		asked, was := strings.CutPrefix(k.again, unread)
+		if k.again = t.again; was && k == t && (t.again == "" || strings.HasSuffix(t.again, asked)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) liveReportTargets(project, run string) []nativeTarget {

@@ -48,6 +48,8 @@ type Entry struct {
 	RespModTime time.Time `json:"-"`        // responses.json modification time, zero if absent
 	// A partial decode can leave OpenAsks at zero even when the answers are unreadable.
 	AnswersUnreadable bool `json:"-"`
+	// Standing has the answers that do not count for what the report asks now, by question.
+	Standing map[string]respond.Standing `json:"-"`
 	// SearchText is the precomputed BlockText body for full-text search;
 	// kept out of the API payload and held in memory as a deliberate cache.
 	SearchText string `json:"-"`
@@ -377,26 +379,29 @@ func loadEntry(path, source string) (Entry, string, error) {
 		e.ModTime = fi.ModTime()
 	}
 	e.RespModTime = respModTime(e.Dir)
-	// OpenAsks is the count of interactive blocks not yet answered in
-	// responses.json — the "needs you" signal for the inbox. A corrupt
+	// OpenAsks is the count of interactive blocks that are open by
+	// respond's rule — the "needs you" signal for the inbox. A corrupt
 	// responses.json can't tell us what was answered, so every ask counts
 	// as open — but the problem is reported, not swallowed.
 	warn := ""
 	answers, aerr := respond.Load(e.Dir)
 	if aerr != nil {
-		e.AnswersUnreadable = true
+		answers, e.AnswersUnreadable = respond.File{}, true
 		warn = filepath.Join(e.Dir, respond.FileName) + ": " + aerr.Error()
 	}
 	for _, b := range rep.Blocks {
 		if !manifest.InteractiveTypes[b.Type] {
 			continue
 		}
-		if id := manifest.InteractiveID(b); id != "" {
-			if _, answered := answers.Responses[id]; answered {
-				continue
+		if _, standing, found := answers.For(rep, b); found && standing != respond.Counts {
+			if e.Standing == nil {
+				e.Standing = map[string]respond.Standing{}
 			}
+			e.Standing[manifest.InteractiveID(b)] = standing
 		}
-		e.OpenAsks++
+		if answers.Open(rep, b) {
+			e.OpenAsks++
+		}
 	}
 	// A draft report is "not ready for the user yet" (the status lifecycle in
 	// docs/PUBLISHING.md), so its asks must not surface as open asks or fire a

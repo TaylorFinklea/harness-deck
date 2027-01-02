@@ -30,8 +30,9 @@ or the files and CLI described below. Keep unrelated outcomes separate.
    `source: "central"` (omit `repo_path`) or `source: "project"` with the
    `repo_path` to pass. Call `get_responses` with that row's project, run
    and `repo_path`, and reuse the same address for `update_status` and
-   `update_live`. Match the block ID, value and note. Leave unanswered
-   choices pending. If the row is `ambiguous` or not `addressable`, tell the
+   `update_live`. Match the block ID, value and note. Act only on an answer
+   whose `counts` is `yes`: the others were given to other words, or may have
+   been. Leave unanswered choices pending. If the row is `ambiguous` or not `addressable`, tell the
    user instead of guessing (see [Where a report lives](#where-a-report-lives)).
 3. Act within the authorized scope and verify the outcome. For a configuration
    change, read back the saved setting. For a backup, compare the restored
@@ -250,7 +251,8 @@ When the user answers, harness-deck writes a sibling file to your report:
       "block": "ship-decision",
       "value": "ship",
       "note":  "",
-      "at":    "2026-05-26T10:47:01Z"
+      "at":    "2026-05-26T10:47:01Z",
+      "asked": { "type": "ask", "id": "ship-decision", "prompt": "Ship it?", "options": ["ship", "hold"] }
     }
   }
 }
@@ -264,6 +266,14 @@ choice is one of your `options`), so you can match on the value directly.
 
 If `responses.json` doesn't exist, the user hasn't answered yet — no error,
 just an empty answer set.
+
+`asked` is the question as the user saw it. The answer is for those words only.
+If you change an answered question, even to fix a typo, a report that awaits
+review asks the user again. So put what you want approved into the question
+itself, leave answered questions alone, and use a new `id` for a new decision.
+`publish_report` tells you if you changed one, and `get_responses` says which
+answers still count. See
+[CONTRACT.md](../CONTRACT.md#what-an-answer-was-given-to-asked).
 
 ## Driving the lifecycle from the harness
 
@@ -327,7 +337,7 @@ local harness-deck` or `codex mcp remove harness-deck`. See [setup and approvals
 | `validate_report` | validate without writing |
 | `update_status` | flip status (draft / awaiting-review / answered / done) |
 | `update_live` | push in-flight telemetry (step, elapsed, tokens, …) without rewriting the full manifest |
-| `get_responses` | read responses.json for a run |
+| `get_responses` | read responses.json for a run, with whether each answer still counts |
 | `list_reports` | the inbox-style index, with where each copy is stored |
 
 ### Where a report lives
@@ -397,7 +407,8 @@ Each host can deliver notifications through these optional channels.
 Per-destination project allowlists let you route work asks to `#team`
 and personal asks to your Discord without crossing wires. Fan-out fires
 once per newly-appeared open ask — answered, archived, or duplicate
-asks don't re-fire.
+asks don't re-fire. An answered question that you change is announced once more
+for each new wording.
 
 ## Raising an alert (when something needs the user now)
 

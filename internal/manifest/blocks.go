@@ -155,7 +155,7 @@ type CompareItem struct {
 type CompareSide struct {
 	Tag   string        `json:"tag"` // short label, e.g. "A"
 	Title string        `json:"title"`
-	Items []CompareItem `json:"items"`
+	Items []CompareItem `json:"items,omitempty"`
 }
 
 // CompareBlock renders a two-column A/B comparison.

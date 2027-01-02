@@ -828,6 +828,9 @@
           el('span', { class: 'r-arrow', text: ' → ' }),
           el('span', { class: 'r-value', text: a.value || '—' })
         ];
+        if (a.standing) {
+          bits.push(el('span', { class: 'r-at', text: a.standing === 'other-words' ? ' · to other words' : ' · from before the report changed' }));
+        }
         if (a.note) {
           bits.push(el('span', { class: 'r-note', text: ' · ' + a.note }));
         }

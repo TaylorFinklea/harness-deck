@@ -10,6 +10,7 @@ Fixtures, config, responses, browser state and the server all live in temp dirs.
 import datetime
 import json
 import os
+import re
 from pathlib import Path
 import socket
 import subprocess
@@ -195,7 +196,8 @@ class BrowserTests(unittest.TestCase):
         expect(target).to_be_in_viewport()
         answers = directory / 'responses.json'
         self.assertFalse(answers.exists())
-        saved = json.dumps({'responses': {block: {'value': 'B'}}})
+        later = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=1)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        saved = json.dumps({'responses': {block: {'value': 'B', 'at': later}}})
         answers.write_text(saved)
         destination = self.notification_tap(path, other=other)
         self.assertEqual(destination, path)
@@ -849,6 +851,186 @@ class BrowserTests(unittest.TestCase):
                 self.rewrite_blocks([block])
                 self.keys(*keys)
                 expect(self.page.locator('.ask-answered')).to_contain_text(value)
+
+    def test_answer_keys_ignore_the_note_of_a_failed_answer(self):
+        # "Not saved" beside the first button must not make N press that button.
+        address, sent = self.url + '/r/alpha/middle', []
+        self.page.route('**/r/alpha/middle?thread=x', lambda route: route.fulfill(response=route.fetch(url=address)))
+
+        def refuse(route):
+            sent.append(route.request.post_data_json['value'])
+            route.fulfill(status=409, body='It changed.')
+        self.page.route('**/r/alpha/middle/respond*', refuse)
+        for block, yes, no in (({'type': 'approval', 'id': 'ship', 'prompt': 'Ship it?'}, 'approved', 'changes-requested'),
+                               ({'type': 'ask', 'id': 'sure', 'prompt': 'Are you sure?', 'mode': 'yesno'}, 'yes', 'no')):
+            self.rewrite_blocks([block])
+            for query in ('?thread=x', ''):
+                with self.subTest(block=block['type'], query=query):
+                    sent.clear()
+                    self.page.goto(address + query)
+                    for count, (key, value) in enumerate((('y', yes), ('n', no), ('y', yes), ('n', no)), 1):
+                        self.keys(key)
+                        button = self.page.locator(f'.hd-respond[data-value="{value}"]')
+                        expect(button).to_be_enabled(timeout=3000)
+                        expect(self.page.locator('.ask-failed')).to_have_text('Not saved. It changed.', timeout=3000)
+                        self.assertEqual(sent[count - 1:], [value])
+
+        # A text answer has no "no" button, so N sends nothing.
+        self.rewrite_blocks([{'type': 'ask', 'id': 'name', 'prompt': 'Enter a name', 'mode': 'text'}])
+        sent.clear()
+        self.page.goto(address + '?thread=x')
+        self.page.locator('.ask-text-input').fill('Rose')
+        button = self.page.locator('.hd-respond')
+        button.click()
+        expect(self.page.locator('.ask-failed')).to_have_text('Not saved. It changed.', timeout=3000)
+        self.normal()
+        self.keys('n')
+        self.page.wait_for_timeout(200)
+        self.assertEqual(sent, ['Rose'])
+
+    def test_question_that_changed_keeps_what_was_typed(self):
+        # The page does not hear of the change, as on a phone that was asleep.
+        self.page.route('**/events', lambda route: route.abort())
+        saved = self.root / 'reports/alpha/middle/responses.json'
+        report = saved.with_name('report.json')
+        side = lambda tag: {'tag': tag, 'title': f'Way {tag}', 'items': []}
+        for block, draft, keys in (
+                ({'type': 'approval', 'id': 'ship', 'prompt': 'Ship to testers?'}, '.hd-note', ['y']),
+                ({'type': 'ask', 'id': 'name', 'prompt': 'Name the testers', 'mode': 'text'}, '.ask-text-input', ['l', 'Enter']),
+                ({'type': 'ask', 'id': 'who', 'prompt': 'Which testers?', 'options': ['Ana', 'Bo']}, '.hd-note', ['1']),
+                ({'type': 'ask', 'id': 'all', 'prompt': 'Which testers?', 'mode': 'multi', 'options': ['Ana', 'Bo']}, '.hd-note', ['Enter']),
+                ({'type': 'decision', 'id': 'way', 'prompt': 'Which testers?', 'a': side('A'), 'b': side('B')}, '.hd-note', ['1'])):
+            with self.subTest(block=block['id']):
+                saved.unlink(missing_ok=True)
+                other = {'type': 'approval', 'id': 'other', 'prompt': 'Something else?'}
+                self.rewrite_blocks([block, other])
+                if block['id'] == 'all':
+                    self.keys('1')
+                field = self.page.locator('#sec-1 ' + draft)
+                field.fill('only on Friday')
+                self.keys('Escape')
+                expect(self.page.locator('#status')).to_have_attribute('data-vim-mode', 'NORMAL')
+                changed = json.loads(report.read_text())
+                changed['blocks'][0]['prompt'] = 'Everyone instead of the testers?'
+                report.write_text(json.dumps(changed))
+                self.keys(*keys)
+                expect(self.page.locator('#sec-1 .ask-failed')).to_have_text(
+                    'Not saved. This question changed after you opened the page. Copy what you typed, then reload.')
+                expect(field).to_have_value('only on Friday')
+                expect(self.page.locator('#sec-1 .hd-respond').first).to_be_enabled()
+                self.assertFalse(saved.exists())
+                # The other question on the same page did not change.
+                self.page.locator('#sec-2 .hd-respond').first.click()
+                expect(self.page.locator('#sec-2 .ask-answered')).to_contain_text('approved')
+                expect(field).to_have_value('only on Friday')
+                self.assertEqual(list(json.loads(saved.read_text())['responses']), ['other'])
+                self.page.reload()
+                expect(self.page.locator('#sec-1 .ask-prompt')).to_contain_text('Everyone instead')
+
+    def test_saving_one_answer_keeps_what_is_typed_in_another(self):
+        ship = {'type': 'approval', 'id': 'ship', 'prompt': 'Ship to testers?'}
+        name = {'type': 'ask', 'id': 'name', 'prompt': 'Name the testers', 'mode': 'text'}
+        days = {'type': 'ask', 'id': 'days', 'prompt': 'Which days?', 'mode': 'multi', 'options': ['Monday', 'Friday']}
+        self.rewrite_blocks([ship, name, days])
+        self.page.locator('#sec-1 .hd-note').fill('only the six')
+        self.page.locator('#sec-3 .hd-note').fill('<b>mornings</b>')
+        self.page.locator('#sec-3 .hd-check').first.check()
+        self.page.locator('#sec-3 .hd-check').last.check()
+        self.page.wait_for_timeout(2100)  # a page that just loaded does not look for news yet
+        self.page.locator('#sec-3 .hd-respond').click()
+        answered = self.page.locator('#sec-3 .ask-answered')
+        expect(answered).to_have_text('▸ saved Monday, Friday — <b>mornings</b>')
+        expect(self.page.locator('#sec-3 .ask-controls')).to_have_count(0)
+        expect(self.page.locator('.open-asks-count')).to_have_text('2 unanswered')
+        expect(self.page.locator('.open-asks-list a')).to_have_count(2)
+        # Deck hears of the answer, and does not reload either.
+        expect(self.page.locator('#hd-reload-pending')).to_be_visible(timeout=8000)
+        expect(self.page.locator('#sec-1 .hd-note')).to_have_value('only the six')
+        self.page.locator('#sec-2 .ask-text-input').fill('Ana')
+        self.page.locator('#sec-2 .hd-respond').click()
+        expect(self.page.locator('#sec-2 .ask-answered')).to_have_text('▸ saved Ana')
+        expect(self.page.locator('#sec-1 .hd-note')).to_have_value('only the six')
+        # While an answer is on its way, nothing can be added that it would not have.
+        held = []
+        self.page.route('**/respond', lambda route: held.append(route))
+        self.normal()
+        self.keys('Tab', 'y')
+        expect(self.page.locator('#sec-1 .hd-note')).to_have_js_property('readOnly', True)
+        held[0].fulfill(status=500, body='no')
+        expect(self.page.locator('#sec-1 .ask-failed')).to_have_text('Not saved. Try again.')
+        expect(self.page.locator('#sec-1 .hd-note')).to_have_js_property('readOnly', False)
+        self.page.unroute('**/respond')
+        # Nothing else is typed, so the last one reloads as ever.
+        self.normal()
+        self.keys('Tab', 'y')
+        expect(self.page.locator('#sec-1 .ask-answered')).to_contain_text('approved — only the six')
+        expect(self.page.locator('#sec-2 .ask-answered')).to_contain_text('answered Ana')
+        expect(self.page.locator('#sec-3 .ask-answered')).to_contain_text('answered Monday, Friday — <b>mornings</b>')
+        expect(self.page.locator('.open-asks')).to_have_count(0)
+
+    def test_saving_one_answer_keeps_what_is_ticked_in_another(self):
+        days = {'type': 'ask', 'id': 'days', 'prompt': 'Which days?', 'mode': 'multi', 'options': ['Monday', 'Friday']}
+        self.rewrite_blocks([{'type': 'approval', 'id': 'ship', 'prompt': 'Ship to testers?'}, days])
+        self.page.locator('#sec-2 .hd-check').last.check()
+        self.page.wait_for_timeout(2100)
+        self.page.locator('#sec-1 .hd-respond').first.click()
+        expect(self.page.locator('#sec-1 .ask-answered')).to_have_text('▸ saved approved')
+        expect(self.page.locator('#hd-reload-pending')).to_be_visible(timeout=8000)
+        expect(self.page.locator('#sec-2 .hd-check').last).to_be_checked()
+        # A key cannot tick what an answer on its way does not have.
+        held = []
+        self.page.route('**/respond', lambda route: held.append(route))
+        self.normal()
+        self.keys('Tab', 'Enter', '1')
+        self.assertEqual(json.loads(held[0].request.post_data)['values'], ['Friday'])
+        expect(self.page.locator('#sec-2 .hd-check').first).not_to_be_checked()
+        held[0].abort()
+
+    def test_tab_goes_on_from_an_answer_saved_in_place(self):
+        ask = lambda id: {'type': 'approval', 'id': id, 'prompt': f'Ship {id}?'}
+        for back, want in ((False, '#sec-3'), (True, '#sec-1')):
+            with self.subTest(back=back):
+                (self.root / 'reports/alpha/middle/responses.json').unlink(missing_ok=True)
+                self.rewrite_blocks([ask('one'), ask('two'), ask('three')])
+                self.page.locator('#sec-1 .hd-note').fill('not yet')
+                self.normal()
+                self.keys('Tab', 'y')
+                expect(self.page.locator('#sec-2 .ask-answered')).to_have_text('▸ saved approved')
+                self.keys('Shift+Tab' if back else 'Tab')
+                expect(self.page.locator(want)).to_have_class(re.compile('ask-focused'))
+
+    def test_answer_to_other_words_is_asked_again(self):
+        block = {'type': 'approval', 'id': 'ship', 'prompt': 'Ship to **testers**?'}
+        self.rewrite_blocks([block])
+        self.page.locator('.hd-note').fill('fine by me')
+        self.page.locator('.hd-respond').first.click()
+        expect(self.page.locator('.ask-answered')).to_contain_text('approved')
+        self.rewrite_blocks([{**block, 'prompt': 'Ship to everyone?'}])
+        earlier = self.page.locator('.ask-earlier')
+        expect(earlier).to_contain_text('earlier answer: approved — fine by me')
+        expect(earlier).to_contain_text('It was given to other words, so it does not count.')
+        expect(self.page.locator('.open-asks-count')).to_have_text('1 unanswered')
+        then = self.page.locator('.ask-then')
+        expect(then.locator('div')).not_to_be_visible()
+        self.keys('w')
+        expect(then.locator('div')).to_have_text('Ship to **testers**?\nApprove or request changes')
+        self.keys('w')
+        expect(then.locator('div')).not_to_be_visible()
+        self.keys('n')
+        expect(self.page.locator('.ask-answered')).to_contain_text('changes-requested')
+        prior = self.page.locator('.ask-prior-item')
+        expect(prior.locator('summary')).to_have_text(re.compile(r'^was approved — fine by me · .* · given to other words$'))
+        expect(prior.locator('div')).not_to_be_visible()
+        prior.locator('summary').press('Enter')
+        expect(prior.locator('div')).to_have_text('Ship to **testers**?\nApprove or request changes')
+        expect(self.page.locator('.ask-earlier')).to_have_count(0)
+        self.page.goto(self.url)
+        self.keys('g', 'p')
+        self.rewrite_blocks([{**block, 'prompt': 'Ship to nobody?'}])
+        self.page.goto(self.url)
+        self.keys('g', 'p')
+        row = self.page.locator('.hist-resp', has_text='ship').first
+        expect(row).to_have_text(re.compile(r'^ship → changes-requested · to other words'))
 
     def test_section_jumps_clear_sticky_header(self):
         self.rewrite_blocks([{'type': 'prose', 'title': f'Section {n}', 'markdown': 'Paragraph.\n\n' * 12} for n in range(6)])

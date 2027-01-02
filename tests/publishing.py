@@ -196,6 +196,12 @@ class PublishingExercise(unittest.TestCase):
             return json.loads(resp.read())
 
     @classmethod
+    def asked(cls, project):
+        """What the owner's open report page sends with an answer: the question as it was shown."""
+        with cls.http.open(f'{cls.url}/r/{project}/{RUN}', timeout=5) as resp:
+            return re.search(r'data-block-id="route" data-asked="([0-9a-f]{64})"', resp.read().decode())[1]
+
+    @classmethod
     def run_scenario(cls):
         repo = str(cls.root / 'projects' / PROJECT)
         # Session 1: quiet audit, a separate open choice, one alert. The decoy
@@ -234,8 +240,8 @@ class PublishingExercise(unittest.TestCase):
             else:
                 raise RuntimeError("Temporary console failed to start")
             note = f'Owner picked {ROUTES[cls.expected["choice"]]}'
-            cls.post(f'/r/{PROJECT}/{RUN}/respond', {'block': 'route', 'value': cls.expected['choice'], 'note': note})
-            cls.post(f'/r/{DECOY}/{RUN}/respond', {'block': 'route', 'value': cls.expected['decoy']})
+            cls.post(f'/r/{PROJECT}/{RUN}/respond', {'block': 'route', 'value': cls.expected['choice'], 'note': note, 'asked': cls.asked(PROJECT)})
+            cls.post(f'/r/{DECOY}/{RUN}/respond', {'block': 'route', 'value': cls.expected['decoy'], 'asked': cls.asked(DECOY)})
             s = cls.session()
             s.ok('raise_alert', project=PROJECT, key='backup-mismatch', title='Backup differs from source')
             s.close()
@@ -257,6 +263,7 @@ class PublishingExercise(unittest.TestCase):
         cls.probes['no_repo_path'] = s.call('get_responses', project=PROJECT, run=RUN)
         cls.probes['wrong_identity'] = s.call('update_status', project=DECOY, run=RUN, status='done', repo_path=row['repo_path'])
         answers = json.loads(s.ok('get_responses', project=row['project'], run=row['run'], repo_path=row['repo_path']))
+        assert answers['responses']['route']['counts'] == 'yes', answers
         chosen = answers['responses']['route']['value']
         (Path(repo) / 'route.txt').write_text(chosen + '\n')
         applied = (Path(repo) / 'route.txt').read_text().strip() == chosen

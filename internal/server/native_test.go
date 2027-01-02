@@ -343,8 +343,8 @@ func TestNativeReportDeltas(t *testing.T) {
 		t.Fatal("payload and inbox refs differ")
 	}
 	set(strings.Replace(peerSample, "Approve it?", "Changed?", 1))
-	n.enqueue(nativeTarget{"report", "org/p & q", "run #1", "ok", dir})
-	if _, err := respond.Record(dir, "org/p & q", "run #1", respond.Response{Block: "ok", Value: "approved"}); err != nil {
+	n.enqueue(nativeTarget{"report", "org/p & q", "run #1", "ok", dir, ""})
+	if _, err := recordAnswer(dir, "org/p & q", "run #1", respond.Response{Block: "ok", Value: "approved"}); err != nil {
 		t.Fatal(err)
 	}
 	s.deliverNative(<-n.queue)
@@ -368,8 +368,8 @@ func TestNativeReportDeltas(t *testing.T) {
 		t.Fatal("restoring unchanged answers paged the phone again")
 	}
 	d := n.slot
-	a := nativeTarget{"report", "a/b", "c", "d", "central"}
-	b := nativeTarget{"report", "a", "b/c", "d", "central"}
+	a := nativeTarget{"report", "a/b", "c", "d", "central", ""}
+	b := nativeTarget{"report", "a", "b/c", "d", "central", ""}
 	c := a
 	c.source = "project"
 	original := d.reference(a).Ref

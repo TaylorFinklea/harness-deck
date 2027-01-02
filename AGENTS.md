@@ -152,6 +152,8 @@ go test ./internal/render -run TestReport   # run one package / one test
 ./harness-deck register /path/to/project    # add a project root to the config
 ./harness-deck contract                     # print the embedded report contract (--publishing for the guide)
 ./harness-deck alert raise --title "…"      # raise an alert (inbox / note / resolve / list)
+./harness-deck thread                       # open Thread (add / list / remove choose what it reads)
+THREAD_DEMO=/tmp/demo go test ./internal/thread -run TestDemo  # an invented home folder to try it with
 ./harness-deck version
 ```
 
@@ -234,6 +236,19 @@ starting point:
   are no-ops; instructions are a mailbox with a `delivered_seq` cursor.
   `Runner` starts config-defined fixers (argv, never from an alert). Wired in
   `server/alerts.go` (watcher, push fan-out, herdr pane handoff).
+- **`thread`** — Thread, the opt-in page at `docs/THREAD.md` (`thread.enabled`):
+  observes boards, reports and pinned conversations on request, keeps the
+  owner's own acts (done, correct, copy, undo) as dated records, and derives the
+  lists from both. `Say` is bound to what was shown, so a changed item is
+  refused. All state is one private file under `~/.harness/thread`; `prune` and
+  `fade` own retention. `page/` is the one vanilla page, with a hash-based CSP.
+- **`threadgate`** — Thread's trust boundary: its own `127.0.0.1` listener on a
+  random port, one-time opening pages handed out over an owner-only Unix
+  socket, a bearer token per tab, and a live stream whose end locks the page.
+  Never add a Thread route to `server`, the phone or the peer API.
+- **`threadsource`** / **`checkoutsource`** — the read-only readers behind it:
+  one pinned Codex session file, and a checkout's board, reports and commit
+  times (Git files are parsed, `git` is never run).
 - **`push`** — Web Push delivery, stdlib-only: VAPID (RFC 8292) keypair gen
   + JWT signing, RFC 8291 `aes128gcm` payload encryption (HKDF + AES-GCM),
   HTTP POST to subscription endpoints, plus a JSON-backed subscription store.
@@ -244,7 +259,11 @@ starting point:
   `/service-worker.js`, `/icon.svg`. Push endpoints under `/api/push/*`. A 2s
   watcher polls store + projects and broadcasts SSE.
 - **`respond`** / **`notify`** — `responses.json` read/write; the configured
-  notify command fired when an answer is recorded.
+  notify command fired when an answer is recorded. Each answer keeps the
+  question it was given to (`asked`). `File.For` is the one rule for whether
+  an answer still counts and `File.Open` for whether to ask: never read "there
+  is an entry under this id" as "answered". `RecordIf` takes the question from
+  its check, under the lock that other writers of the report use.
 - **`config`** — JSON config at `~/.config/harness-deck/config.json` (or
   `$XDG_CONFIG_HOME/harness-deck/` when set and absolute — an existing legacy
   `~/.config` install keeps winning; `HARNESS_DECK_CONFIG` overrides both);
@@ -296,7 +315,9 @@ starting point:
   cross-origin state changes (`http.CrossOriginProtection`), and body size.
   `Server.Handler()` is the bare mux for tests; `Serve` uses
   `GuardedHandler()`. Answers are checked against the report
-  (`manifest.CheckAnswer`) before `responses.json` is written.
+  (`manifest.CheckAnswer`) before `responses.json` is written. A report page
+  also sends `manifest.Asked` of the question as it showed it, and gets 409 if
+  the question changed since. The peer API proves the same with its `version`.
 - The `html` block and `safeHTML` template func intentionally bypass HTML
   escaping, which is safe only because report pages carry a nonce-based
   Content-Security-Policy (`page.tmpl`): author HTML can style and lay out but

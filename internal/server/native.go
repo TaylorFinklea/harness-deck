@@ -162,6 +162,7 @@ type nativeTarget struct {
 	ID      string `json:"id"`
 	Block   string `json:"block_id,omitempty"`
 	source  string // distinguish a central report from a project copy, never sent
+	again   string // askedAgain, if the question is open again because its answer does not count, never sent
 }
 
 type notificationRef struct {

@@ -14,7 +14,7 @@
 (function () {
   // unansweredBlocks returns the .panel elements that still carry
   // active .ask-controls (i.e. response buttons haven't been replaced
-  // by .ask-answered yet). Order matches document order.
+  // by .ask-answered yet, by a reload or in place). Order matches document order.
   function unansweredBlocks() {
     var ctrls = document.querySelectorAll('.panel .ask-controls');
     var out = [];
@@ -110,6 +110,10 @@
     var i = cur ? asks.indexOf(cur) : -1;
     var next = asks[((i + dir) + asks.length) % asks.length];
     if (!cur && dir < 0) next = asks[asks.length - 1];
+    if (cur && i < 0) { // answered in place, so go on from there
+      var above = asks.filter(function (p) { return p.compareDocumentPosition(cur) & Node.DOCUMENT_POSITION_FOLLOWING; }).length;
+      next = asks[(dir > 0 ? above : above - 1 + asks.length) % asks.length];
+    }
     setFocus(next);
   }
 
@@ -134,7 +138,7 @@
     if (!p) return false;
     var checks = Array.prototype.slice.call(p.querySelectorAll('.hd-check'));
     if (n < 1 || n > checks.length) return false;
-    checks[n - 1].checked = !checks[n - 1].checked;
+    if (!checks[n - 1].disabled) checks[n - 1].checked = !checks[n - 1].checked; // not while it is saved
     return true;
   }
 
@@ -155,7 +159,8 @@
 
   // pickByMatch finds the first response button whose data-value or
   // text content matches one of `vals` (case-insensitive substring
-  // match). Used by the y/n shortcuts.
+  // match). Used by the y/n shortcuts, so nothing but its own words may
+  // ever be written into a button: with "not saved", `n` pressed approve.
   function pickByMatch(vals) {
     var p = focusedPanel();
     if (!p) return false;
@@ -296,6 +301,12 @@
         // the alias clears the conflict.
         if (focusInput()) e.preventDefault();
         return;
+      case 'w': {
+        // What the question said when it was answered before.
+        var wp = focusedPanel(), then = wp && wp.querySelector('.ask-then summary');
+        if (then) { then.click(); e.preventDefault(); }
+        return;
+      }
       case 'y': {
         var yp = focusedPanel();
         if (yp && isMultiPanel(yp)) return; // digits/y/n don't auto-submit multi

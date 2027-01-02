@@ -126,6 +126,7 @@ type watchState struct {
 	prevTargets map[nativeTarget]bool
 	askMisses   map[string]int // key:id → consecutive ticks an ask has been missing from cur
 	configMod   time.Time      // config.json mtime at the last tick (zero if absent)
+	told        toldAsks
 }
 
 // initWatchState captures the baseline snapshot — identical to what the
@@ -134,7 +135,14 @@ type watchState struct {
 func (s *Server) initWatchState() watchState {
 	sig := s.changeFingerprint()
 	prevAsks, _, targets := s.currentAskDigests(nil)
-	return watchState{lastSig: sig, prevAsks: prevAsks, prevTargets: targets, askMisses: map[string]int{}, configMod: configModTime()}
+	told := toldAsks{}
+	for key, asks := range prevAsks {
+		for id, ask := range asks {
+			told.tell("web", key, id, ask)
+			told.tell("native", key, id, ask)
+		}
+	}
+	return watchState{lastSig: sig, prevAsks: prevAsks, prevTargets: targets, askMisses: map[string]int{}, configMod: configModTime(), told: told}
 }
 
 // configModTime is config.json's mtime, or the zero time if it is absent
@@ -167,8 +175,8 @@ func mergeRetainedAsks(prev, cur map[string]askDigest, misses map[string]int, cl
 	nextMisses := map[string]int{}
 	for key, d := range cur {
 		cp := askDigest{}
-		for id, prompt := range d {
-			cp[id] = prompt
+		for id, ask := range d {
+			cp[id] = ask
 		}
 		merged[key] = cp
 	}
@@ -176,7 +184,7 @@ func mergeRetainedAsks(prev, cur map[string]askDigest, misses map[string]int, cl
 		if closed[key] {
 			continue // intentionally closed — don't retain; let a re-open re-fire
 		}
-		for id, prompt := range d {
+		for id, ask := range d {
 			if _, present := cur[key][id]; present {
 				continue
 			}
@@ -188,7 +196,7 @@ func mergeRetainedAsks(prev, cur map[string]askDigest, misses map[string]int, cl
 			if merged[key] == nil {
 				merged[key] = askDigest{}
 			}
-			merged[key][id] = prompt
+			merged[key][id] = ask
 		}
 	}
 	return merged, nextMisses
@@ -256,11 +264,15 @@ func (s *Server) tick(ws watchState) watchState {
 			}
 		}
 		for t := range targets {
-			if !ws.prevTargets[t] {
+			if ws.prevTargets[t] {
+				continue
+			}
+			key := reportKey(t.Project, t.ID)
+			if ws.told.tell("native", key, t.Block, curAsks[key][t.Block]) && !openAtStart(ws.prevTargets, t) {
 				s.native.enqueue(t)
 			}
 		}
-		s.notifyNewAsks(ws.prevAsks, curAsks, curEntries)
+		s.notifyNewAsks(ws.prevAsks, curAsks, curEntries, ws.told)
 		s.hub.broadcast("reports")
 		// Carry forward briefly-vanished open asks so a transient read
 		// failure does not re-fire their push when they reappear — but not
@@ -270,7 +282,7 @@ func (s *Server) tick(ws watchState) watchState {
 		nextTargets = targets
 	}
 
-	return watchState{lastSig: cur, prevAsks: nextAsks, prevTargets: nextTargets, askMisses: nextMisses, configMod: nextConfigMod}
+	return watchState{lastSig: cur, prevAsks: nextAsks, prevTargets: nextTargets, askMisses: nextMisses, configMod: nextConfigMod, told: ws.told}
 }
 
 // logScanTiming emits a scan-duration log line when the scan took longer

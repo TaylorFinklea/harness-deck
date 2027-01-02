@@ -1,12 +1,37 @@
 package respond
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/TaylorFinklea/harness-deck/internal/manifest"
 )
+
+// question is a text question with this id and prompt.
+func question(t testing.TB, id, prompt string) manifest.Block {
+	t.Helper()
+	var b manifest.Block
+	if err := json.Unmarshal([]byte(fmt.Sprintf(`{"type":"ask","id":%q,"mode":"text","prompt":%q}`, id, prompt)), &b); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// record saves an answer to a question that always has the same words.
+func record(dir, project, run string, r Response) (File, error) {
+	return RecordIf(dir, project, run, r, func(File) (manifest.Block, error) {
+		var b manifest.Block
+		err := json.Unmarshal([]byte(fmt.Sprintf(`{"type":"ask","id":%q,"mode":"text","prompt":"Same"}`, r.Block)), &b)
+		return b, err
+	})
+}
 
 func TestLoadMissingFileIsEmpty(t *testing.T) {
 	f, err := Load(t.TempDir())
@@ -21,10 +46,10 @@ func TestLoadMissingFileIsEmpty(t *testing.T) {
 func TestRecordPersistsAndMerges(t *testing.T) {
 	dir := t.TempDir()
 
-	if _, err := Record(dir, "proj", "run1", Response{Block: "q1", Value: "A"}); err != nil {
+	if _, err := record(dir, "proj", "run1", Response{Block: "q1", Value: "A"}); err != nil {
 		t.Fatalf("Record q1: %v", err)
 	}
-	if _, err := Record(dir, "proj", "run1", Response{Block: "q2", Value: "yes"}); err != nil {
+	if _, err := record(dir, "proj", "run1", Response{Block: "q2", Value: "yes"}); err != nil {
 		t.Fatalf("Record q2: %v", err)
 	}
 
@@ -45,8 +70,8 @@ func TestRecordPersistsAndMerges(t *testing.T) {
 
 func TestRecordOverwritesSameBlock(t *testing.T) {
 	dir := t.TempDir()
-	_, _ = Record(dir, "p", "r", Response{Block: "q1", Value: "first"})
-	_, _ = Record(dir, "p", "r", Response{Block: "q1", Value: "second"})
+	_, _ = record(dir, "p", "r", Response{Block: "q1", Value: "first"})
+	_, _ = record(dir, "p", "r", Response{Block: "q1", Value: "second"})
 
 	f, _ := Load(dir)
 	if len(f.Responses) != 1 || f.Responses["q1"].Value != "second" {
@@ -57,7 +82,7 @@ func TestRecordOverwritesSameBlock(t *testing.T) {
 func TestRecordMultiValuesRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	vals := []string{"fix-auth", "fix-logging"}
-	_, err := Record(dir, "proj", "run1", Response{
+	_, err := record(dir, "proj", "run1", Response{
 		Block:  "findings",
 		Value:  "fix-auth, fix-logging",
 		Values: vals,
@@ -82,13 +107,13 @@ func TestRecordHistoryTwoAnswers(t *testing.T) {
 	dir := t.TempDir()
 
 	// First answer: A.
-	_, err := Record(dir, "p", "r", Response{Block: "q1", Value: "A", At: "2026-01-01T00:00:00Z"})
+	_, err := record(dir, "p", "r", Response{Block: "q1", Value: "A", At: "2026-01-01T00:00:00Z"})
 	if err != nil {
 		t.Fatalf("Record A: %v", err)
 	}
 
 	// Second answer: B — should push A into Prior.
-	f, err := Record(dir, "p", "r", Response{Block: "q1", Value: "B", At: "2026-01-02T00:00:00Z"})
+	f, err := record(dir, "p", "r", Response{Block: "q1", Value: "B", At: "2026-01-02T00:00:00Z"})
 	if err != nil {
 		t.Fatalf("Record B: %v", err)
 	}
@@ -111,9 +136,9 @@ func TestRecordHistoryTwoAnswers(t *testing.T) {
 func TestRecordHistoryThreeAnswers(t *testing.T) {
 	dir := t.TempDir()
 
-	_, _ = Record(dir, "p", "r", Response{Block: "q1", Value: "A", At: "2026-01-01T00:00:00Z"})
-	_, _ = Record(dir, "p", "r", Response{Block: "q1", Value: "B", At: "2026-01-02T00:00:00Z"})
-	f, err := Record(dir, "p", "r", Response{Block: "q1", Value: "C", At: "2026-01-03T00:00:00Z"})
+	_, _ = record(dir, "p", "r", Response{Block: "q1", Value: "A", At: "2026-01-01T00:00:00Z"})
+	_, _ = record(dir, "p", "r", Response{Block: "q1", Value: "B", At: "2026-01-02T00:00:00Z"})
+	f, err := record(dir, "p", "r", Response{Block: "q1", Value: "C", At: "2026-01-03T00:00:00Z"})
 	if err != nil {
 		t.Fatalf("Record C: %v", err)
 	}
@@ -138,7 +163,7 @@ func TestRecordHistoryCap(t *testing.T) {
 
 	// Record maxPrior+2 answers — should never grow beyond maxPrior entries in Prior.
 	for i := 0; i < maxPrior+2; i++ {
-		_, err := Record(dir, "p", "r", Response{Block: "q1", Value: fmt.Sprintf("v%d", i)})
+		_, err := record(dir, "p", "r", Response{Block: "q1", Value: fmt.Sprintf("v%d", i)})
 		if err != nil {
 			t.Fatalf("Record v%d: %v", i, err)
 		}
@@ -174,7 +199,7 @@ func TestLoadLegacyNoVersionNoHistory(t *testing.T) {
 	}
 
 	// Now record a new answer — it should build history from the legacy entry.
-	f2, err := Record(dir, "p", "r", Response{Block: "q1", Value: "new"})
+	f2, err := record(dir, "p", "r", Response{Block: "q1", Value: "new"})
 	if err != nil {
 		t.Fatalf("Record over legacy: %v", err)
 	}
@@ -201,7 +226,7 @@ func TestRecordConcurrentWritersLoseNoAnswers(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			_, err := Record(dir, "acme", "run-1", Response{
+			_, err := record(dir, "acme", "run-1", Response{
 				Block: fmt.Sprintf("ask-%02d", i),
 				Value: "yes",
 			})
@@ -218,5 +243,210 @@ func TestRecordConcurrentWritersLoseNoAnswers(t *testing.T) {
 	}
 	if len(f.Responses) != n {
 		t.Errorf("answers recorded = %d, want %d (lost updates)", len(f.Responses), n)
+	}
+}
+
+// The words of a question are compared as Deck shows them, and all of them count.
+func TestAnswerCountsOnlyForItsWords(t *testing.T) {
+	parse := func(status, blocks string) *manifest.Report {
+		t.Helper()
+		rep, err := manifest.Parse([]byte(`{"project":"p","id":"r","status":"` + status + `","blocks":[` + blocks + `]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}
+	const shown = `{"type":"decision","id":"q","title":"Route","pills":[{"text":"needed","level":"warn"}],"prompt":"Which?",
+		"a":{"tag":"A","title":"North","items":[{"kind":"pro","text":"short"},{"kind":"con","text":"steep"}]},
+		"b":{"tag":"B","title":"South","items":[]}}`
+	dir := t.TempDir()
+	file := filepath.Join(dir, "report.json")
+	if err := os.WriteFile(file, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waits := parse(waiting, shown)
+	f, err := RecordIf(dir, "p", "r", Response{Block: "q", Value: "A"}, func(File) (manifest.Block, error) { return manifest.Question(waits, "q") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A date says nothing once the words are kept: agents write a report for other reasons too.
+	for _, when := range []time.Time{time.Now().Add(-time.Hour), time.Now().Add(time.Hour)} {
+		if err := os.Chtimes(file, when, when); err != nil {
+			t.Fatal(err)
+		}
+		if f, err = Load(dir); err != nil {
+			t.Fatal(err)
+		}
+		check := func(name, status, blocks string, want Standing, open bool) {
+			t.Helper()
+			rep := parse(status, blocks)
+			if _, got, found := f.For(rep, rep.Blocks[0]); !found || got != want || f.Open(rep, rep.Blocks[0]) != open {
+				t.Errorf("%s in a report that is %s: %q, open %v", name, status, got, !open)
+			}
+		}
+		check("the same words", waiting, shown, Counts, false)
+		check("the same words in another layout", waiting, `{"B":{"items":[],"title":"South","tag":"B"},"a":{"title":"North","tag":"A","items":[{"text":"short","kind":"pro"},
+			{"kind":"con","text":"steep"}]},"prompt":"Other","Prompt":"Which?","id":"q","pills":[{"level":"warn","text":"needed"}],"title":"Route","type":"decision","later":1}`, Counts, false)
+		for from, to := range map[string]string{
+			"Which?": "Which one?", "Route": "Way", "needed": "soon", `"warn"`: `"ok"`, "North": "Nord", "steep": "flat", `"con"`: `"neu"`,
+			`{"kind":"pro","text":"short"},{"kind":"con","text":"steep"}`: `{"kind":"con","text":"steep"},{"kind":"pro","text":"short"}`,
+			`"prompt":"Which?"`: `"prompt":"Which?","Prompt":"Delete all?"`, `"decision"`: `"approval"`,
+		} {
+			other := strings.Replace(shown, from, to, 1)
+			if other == shown {
+				t.Fatal(from)
+			}
+			check(from+" as "+to, waiting, other, OtherWords, true)
+			for _, status := range []string{"draft", "answered", "done"} {
+				check(from+" as "+to, status, other, OtherWords, false) // a finished report does not come back
+			}
+		}
+	}
+	// Nobody can say which of two questions with one id it is for, in whatever order they are.
+	other := strings.Replace(shown, "Which?", "Delete all?", 1)
+	for _, blocks := range []string{shown + "," + other, other + "," + shown} {
+		for status, open := range map[string]bool{waiting: true, "done": false} {
+			rep := parse(status, blocks)
+			for _, b := range rep.Blocks {
+				if _, got, _ := f.For(rep, b); got != NotKnown || f.Open(rep, b) != open {
+					t.Errorf("two questions with one id in a report that is %s: %q", status, got)
+				}
+			}
+		}
+	}
+	ask := func(options string) *manifest.Report {
+		return parse(waiting, `{"type":"ask","id":"q","prompt":"Which?","options":[`+options+`]}`)
+	}
+	if f, err = RecordIf(dir, "p", "r", Response{Block: "q", Value: "A"}, func(File) (manifest.Block, error) { return ask(`"A","B"`).Blocks[0], nil }); err != nil {
+		t.Fatal(err)
+	}
+	for options, open := range map[string]bool{`"A","B"`: false, `"B","A"`: true, `"A","B","C"`: true, `"A"`: true} {
+		if rep := ask(options); f.Open(rep, rep.Blocks[0]) != open {
+			t.Errorf("options %s: open is %v", options, !open)
+		}
+	}
+}
+
+// An answer from before Deck kept the words asks once more only if its report still waits and
+// was written since.
+func TestAnswerWithoutItsWords(t *testing.T) {
+	dir := t.TempDir()
+	at := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	old := `{"version":1,"run":"r","project":"p","responses":{"q":{"block":"q","value":"yes","at":"` + at.Format(time.RFC3339) + `"}}}`
+	if err := os.WriteFile(filepath.Join(dir, FileName), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "report.json")
+	if err := os.WriteFile(file, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := question(t, "q", "Ship it?")
+	for _, c := range []struct {
+		written time.Duration
+		status  string
+		want    Standing
+	}{
+		{-time.Minute, waiting, Counts}, {900 * time.Millisecond, waiting, Counts}, {time.Second, waiting, NotKnown},
+		{time.Second, "done", Counts}, {time.Second, "answered", Counts}, {time.Second, "draft", Counts},
+	} {
+		if err := os.Chtimes(file, at.Add(c.written), at.Add(c.written)); err != nil {
+			t.Fatal(err)
+		}
+		f, err := Load(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rep := &manifest.Report{Status: c.status, Blocks: []manifest.Block{b}}
+		if _, got, _ := f.For(rep, b); got != c.want || f.Open(rep, b) != (c.want == NotKnown) {
+			t.Errorf("written %v after the answer, %s: %q", c.written, c.status, got)
+		}
+	}
+	// Asked once more, it is settled for these words, whatever the date.
+	if _, err := RecordIf(dir, "p", "r", Response{Block: "q", Value: "no"}, func(File) (manifest.Block, error) { return b, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(file, time.Now().Add(time.Hour), time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	f, err := Load(dir)
+	if rep := (&manifest.Report{Status: waiting, Blocks: []manifest.Block{b}}); err != nil || f.Open(rep, b) || f.Responses["q"].Prior[0].Asked != nil {
+		t.Errorf("%v %+v", err, f)
+	}
+}
+
+func TestRecordNeedsTheQuestion(t *testing.T) {
+	dir := t.TempDir()
+	stale := errors.New("stale")
+	for name, check := range map[string]func(File) (manifest.Block, error){
+		"refused":          func(File) (manifest.Block, error) { return question(t, "q", "Ship it?"), stale },
+		"no question":      func(File) (manifest.Block, error) { return manifest.Block{}, nil },
+		"another question": func(File) (manifest.Block, error) { return question(t, "other", "Ship it?"), nil },
+	} {
+		if _, err := RecordIf(dir, "p", "r", Response{Block: "q", Value: "yes"}, check); err == nil || (name == "refused") != errors.Is(err, stale) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, FileName)); err == nil {
+			t.Fatalf("%s: saved an answer", name)
+		}
+	}
+}
+
+// A long question that is answered again and again does not fill the file with its copies. The
+// current answer, and all the earlier answers themselves, stay.
+func TestEarlierWordsMakeRoom(t *testing.T) {
+	dir := t.TempDir()
+	prompt := strings.Repeat("long ", 52<<10/5)
+	var f File
+	for i := range maxPrior + 1 {
+		var err error
+		if f, err = RecordIf(dir, "p", "r", Response{Block: "q", Value: fmt.Sprint(i), At: fmt.Sprintf("2026-01-%02dT00:00:00Z", i/5+1)}, func(File) (manifest.Block, error) {
+			return question(t, "q", fmt.Sprintf("%s%d", prompt, i)), nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	info, err := os.Stat(filepath.Join(dir, FileName))
+	if err != nil || info.Size() > maxPriorWords+1 {
+		t.Fatalf("%v: %d bytes", err, info.Size())
+	}
+	got := f.Responses["q"]
+	if b, ok := got.Question(); !ok || !strings.HasSuffix(manifest.BlockPrompt(b), fmt.Sprint(maxPrior)) || len(got.Prior) != maxPrior {
+		t.Fatalf("lost the current words or an earlier answer: %d", len(got.Prior))
+	}
+	kept := 0
+	for i, was := range got.Prior {
+		if was.Value != fmt.Sprint(maxPrior-1-i) {
+			t.Errorf("earlier answer %d is %q", i, was.Value)
+		}
+		if was.Asked != nil {
+			if kept != i {
+				t.Errorf("answer %d kept its words and a newer one did not", i)
+			}
+			kept++
+		}
+	}
+	if kept == 0 || kept > 3 {
+		t.Errorf("%d earlier answers kept their words", kept)
+	}
+	// A question above the limit by itself is still kept with the current answer.
+	if f, err = RecordIf(dir, "p", "r", Response{Block: "q", Value: "last"}, func(File) (manifest.Block, error) {
+		return question(t, "q", strings.Repeat("x", 2*maxPriorWords)), nil
+	}); err != nil || len(f.Responses["q"].Asked) < 2*maxPriorWords || f.Responses["q"].Prior[0].Asked != nil {
+		t.Errorf("%v", err)
+	}
+}
+
+// To put a report away does not make an answer count for words that it may not have been given to.
+func TestArchivingEndsNoDoubt(t *testing.T) {
+	rep, err := manifest.Parse([]byte(`{"schema":"harness-deck/report@1","id":"r","status":"awaiting-review","blocks":[{"type":"approval","id":"ok","prompt":"Ship it?"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := File{Written: time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC), Responses: map[string]Response{"ok": {Block: "ok", Value: "approved", At: "2027-01-01T11:00:00Z"}}}
+	for _, archived := range []bool{false, true} {
+		rep.Archived = archived
+		if _, got, _ := f.For(rep, rep.Blocks[0]); got != NotKnown {
+			t.Errorf("archived %v: %s", archived, got)
+		}
 	}
 }
