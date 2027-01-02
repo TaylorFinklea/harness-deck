@@ -155,7 +155,9 @@
 
   // pickByMatch finds the first response button whose data-value or
   // text content matches one of `vals` (case-insensitive substring
-  // match). Used by the y/n shortcuts.
+  // match). Used by the y/n shortcuts. After a failed answer, respond.js
+  // keeps the button's own words in data-label: a note such as "not saved"
+  // must not count, or `n` would press approve.
   function pickByMatch(vals) {
     var p = focusedPanel();
     if (!p) return false;
@@ -164,7 +166,7 @@
       var needle = vals[v].toLowerCase();
       for (var i = 0; i < btns.length; i++) {
         var dv = (btns[i].dataset.value || '').toLowerCase();
-        var tx = (btns[i].textContent || '').toLowerCase();
+        var tx = (btns[i].dataset.label || btns[i].textContent || '').toLowerCase();
         if (dv === needle || dv.indexOf(needle) === 0 || tx.indexOf(needle) >= 0) {
           clickButton(p, btns[i]);
           return true;

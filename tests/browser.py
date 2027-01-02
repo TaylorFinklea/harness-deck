@@ -850,6 +850,42 @@ class BrowserTests(unittest.TestCase):
                 self.keys(*keys)
                 expect(self.page.locator('.ask-answered')).to_contain_text(value)
 
+    def test_answer_keys_ignore_the_note_of_a_failed_answer(self):
+        # "not saved" on the first button must not make N press that button.
+        address, sent = self.url + '/r/alpha/middle', []
+        self.page.route('**/r/alpha/middle?thread=x', lambda route: route.fulfill(response=route.fetch(url=address)))
+
+        def refuse(route):
+            sent.append(route.request.post_data_json['value'])
+            route.fulfill(status=409, json={'error': 'changed'})
+        self.page.route('**/r/alpha/middle/respond*', refuse)
+        for block, yes, no in (({'type': 'approval', 'id': 'ship', 'prompt': 'Ship it?'}, 'approved', 'changes-requested'),
+                               ({'type': 'ask', 'id': 'sure', 'prompt': 'Are you sure?', 'mode': 'yesno'}, 'yes', 'no')):
+            self.rewrite_blocks([block])
+            for query, note in (('?thread=x', 'not saved'), ('', 'retry')):
+                with self.subTest(block=block['type'], note=note):
+                    sent.clear()
+                    self.page.goto(address + query)
+                    for count, (key, value) in enumerate((('y', yes), ('n', no), ('y', yes), ('n', no)), 1):
+                        self.keys(key)
+                        button = self.page.locator(f'.hd-respond[data-value="{value}"]')
+                        expect(button).to_contain_text(note, timeout=3000)
+                        expect(button).to_be_enabled(timeout=3000)
+                        self.assertEqual(sent[count - 1:], [value])
+
+        # A text answer has no "no" button, so N sends nothing.
+        self.rewrite_blocks([{'type': 'ask', 'id': 'name', 'prompt': 'Enter a name', 'mode': 'text'}])
+        sent.clear()
+        self.page.goto(address + '?thread=x')
+        self.page.locator('.ask-text-input').fill('Rose')
+        button = self.page.locator('.hd-respond')
+        button.click()
+        expect(button).to_contain_text('not saved', timeout=3000)
+        self.normal()
+        self.keys('n')
+        self.page.wait_for_timeout(200)
+        self.assertEqual(sent, ['Rose'])
+
     def test_section_jumps_clear_sticky_header(self):
         self.rewrite_blocks([{'type': 'prose', 'title': f'Section {n}', 'markdown': 'Paragraph.\n\n' * 12} for n in range(6)])
         self.keys('g', 'g', ']')
