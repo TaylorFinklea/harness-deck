@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -306,6 +307,18 @@ func TestScanSurfacesCorruptResponsesWithoutDroppingReport(t *testing.T) {
 	if !found {
 		t.Errorf("corrupt responses.json not surfaced in Errors(): %v", s.Errors())
 	}
+
+	// It waits, so it is asked. A finished report does not come back for that.
+	for status, open := range map[string]int{"awaiting-review": 1, "done": 0} {
+		if err := os.WriteFile(filepath.Join(dir, "report.json"), []byte(strings.Replace(report, "awaiting-review", status, 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		s := New(config.Config{CentralDir: central})
+		s.Scan(nil)
+		if e := s.Entries(); len(e) != 1 || e[0].OpenAsks != open || !e[0].AnswersUnreadable {
+			t.Errorf("%s: entries = %+v, want %d open and unreadable answers", status, e, open)
+		}
+	}
 }
 
 // TestScanCacheHitServesStaleUntilMtimeChanges proves that the mtime-keyed
@@ -394,6 +407,11 @@ func TestScanCacheInvalidatesOnResponsesChange(t *testing.T) {
 		`"created":"2026-05-18T18:39:50Z",` +
 		`"blocks":[{"type":"ask","id":"a1","prompt":"ok?","mode":"yesno"}]}`
 	if err := os.WriteFile(reportPath, []byte(report), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	before := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(reportPath, before, before); err != nil {
 		t.Fatal(err)
 	}
 
@@ -533,5 +551,44 @@ func TestRoadmapEntriesChronology(t *testing.T) {
 	got := RoadmapEntries(entries, "/atlas")
 	if len(got) != 4 || got[0].Run != "new" || got[1].Run != "b" || got[2].Run != "a" || got[3].Run != "old" || entries[0].Run != "old" {
 		t.Fatalf("unexpected order or mutated index: %v", got)
+	}
+}
+
+// Deck's own folder can be a link, for example to another disk. A project's folder is not
+// followed out of the project.
+func TestScanFollowsALinkedCentralFolderOnly(t *testing.T) {
+	root := t.TempDir()
+	writeReport(t, filepath.Join(root, "real", "garden", "one"), "one", "garden", "done")
+	writeReport(t, filepath.Join(root, "outside", "two"), "two", "secret", "done")
+	link, project := filepath.Join(root, "link"), filepath.Join(root, "project")
+	if err := errors.Join(os.Mkdir(project, 0o755), os.Symlink(filepath.Join(root, "real"), link), os.Symlink(filepath.Join(root, "outside"), filepath.Join(project, ".harness"))); err != nil {
+		t.Fatal(err)
+	}
+	s := New(config.Config{CentralDir: link})
+	s.Scan([]string{project})
+	got := s.Entries()
+	if len(got) != 1 || got[0].Project != "garden" || got[0].Path != filepath.Join(link, "garden", "one", "report.json") {
+		t.Errorf("%+v", got)
+	}
+}
+
+// The answers to another report do not count. A report that waits asks again, a finished one
+// stays closed, and both say why an answer is not there.
+func TestScanWithTheAnswersToAnotherReport(t *testing.T) {
+	for status, open := range map[string]int{"awaiting-review": 1, "done": 0} {
+		dir := filepath.Join(t.TempDir(), "run")
+		body := `{"schema":"harness-deck/report@1","id":"run","project":"garden","harness":"codex","title":"t","status":"` + status + `","created":"2026-05-18T18:39:50Z","blocks":[{"type":"ask","id":"a1","prompt":"ok?","mode":"yesno"}]}`
+		answers := `{"version":1,"run":"run","project":"meadow","updated":"2026-05-18T19:00:00Z","responses":{"a1":{"block":"a1","value":"yes","at":"2026-05-18T19:00:00Z"}}}`
+		if err := errors.Join(os.MkdirAll(dir, 0o755), os.WriteFile(filepath.Join(dir, "report.json"), []byte(body), 0o644), os.WriteFile(filepath.Join(dir, "responses.json"), []byte(answers), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+		s := New(config.Config{CentralDir: filepath.Dir(dir)})
+		s.Scan(nil)
+		if e := s.Entries(); len(e) != 1 || e[0].OpenAsks != open || e[0].AnswersUnreadable {
+			t.Errorf("%s: %+v", status, e)
+		}
+		if errs := s.Errors(); len(errs) != 1 || !strings.Contains(errs[0], "another report") {
+			t.Errorf("%s: %v", status, errs)
+		}
 	}
 }

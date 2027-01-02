@@ -31,8 +31,9 @@ type ProjectView struct {
 	ID     string     `json:"id"`
 	Name   string     `json:"name"`
 	Color  int        `json:"color"`
-	Lead   string     `json:"lead"`  // a name for the conversation of its lead, if that is read here
-	Limit  string     `json:"limit"` // what is known to be missing
+	Lead   string     `json:"lead"`           // a name for the conversation of its lead, if that is read here
+	Limit  string     `json:"limit"`          // what is known to be missing
+	Bare   bool       `json:"bare,omitempty"` // nothing was found that could say what waits
 	Read   []ReadView `json:"read"`
 	Rows   []*Row     `json:"rows"`
 	Acts   []ActView  `json:"acts"`
@@ -1042,6 +1043,11 @@ func (g *pager) cover(p *Project, v *ProjectView) *Row {
 	}
 	if v.Lead == "" { // its owner chose that, so nothing is missing
 		v.Read[0].Notes = append(v.Read[0].Notes, "No conversation with a lead is read. To include one, add this project again with --conversation and its id.")
+	}
+	if v.Bare = !g.Refreshed.IsZero() && len(gaps) == 0 && len(p.Records) == 0 && !slices.ContainsFunc(p.Sources, func(s *Source) bool {
+		return s.Kind == conversation || s.Board != ""
+	}); v.Bare {
+		gaps = append(gaps, "no board and no recent report found")
 	}
 	if p.Aged.Open > 0 {
 		gaps = append(gaps, plural(p.Aged.Open, "unresolved item aged out", "unresolved items aged out"))

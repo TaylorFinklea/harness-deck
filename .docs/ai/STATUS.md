@@ -38,15 +38,14 @@ As of 2027-01-01
 - Close, correct or bring back an item where you read it, and copy an editable message for the lead
 - Get asked again when an agent rewords a question you answered, and see what you said to which wording
 - Follow up to twelve projects, each in its own color, with reports from Deck's own folder if you name it
-> The colors are on a branch that the owner has not seen yet, the rest is in main. Off by default, in no release.
+> Part of v0.4.0 and off by default. The owner follows real projects with it from that release on.
 
 ## Later
 ### [later] Larkline view of the same STATUS.md
 ### [later] Tickets view in place of the Beads backlog
 
 ## Needs you
-- Try the first real Thread briefing, prepared for Seedkeep, and say what felt wrong or was missing
-- Decide whether Thread with the new colors goes into main and a release, and which projects it follows
+- Live with Thread on real projects, and say what felt wrong or was missing
 - Move the iPhone notification key to the new Mac by hand, then connect that Mac and the iPhone again
 
 ## Recently delivered

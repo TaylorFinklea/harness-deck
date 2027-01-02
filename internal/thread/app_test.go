@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/TaylorFinklea/harness-deck/internal/threadsource"
 )
 
 // ---- which sources are read ----
@@ -559,5 +561,91 @@ func TestAProjectWithoutAConversationHasNoGap(t *testing.T) {
 	}
 	if !slices.ContainsFunc(p.Read[0].Notes, func(s string) bool { return strings.Contains(s, "--conversation") }) {
 		t.Errorf("not said: %q", p.Read[0].Notes)
+	}
+}
+
+// An empty folder is read without a fault, but that is no evidence that nothing waits.
+func TestAProjectWithNothingToReadSaysSo(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "Empty", "Garden", "Reports", "Deck")
+	deck := filepath.Join(w.root, "deck", "empty")
+	w.app.CentralDir = filepath.Dir(deck)
+	if err := os.MkdirAll(deck, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	folder, why := w.app.DeckFolder("empty")
+	if why != nil {
+		t.Fatal(why)
+	}
+	w.conf[3].DeckReports = []DeckFolder{folder}
+	w.board(1, "2026-12-23", "## Later\n### [later] Alpha pot\n")
+	w.conf[2].Checkouts = []string{w.checkout("reports")}
+	w.write(filepath.Join(w.conf[2].Checkouts[0], ".harness/reports/one/report.json"), `{"schema":"harness-deck/report@1","id":"one","project":"reports","harness":"codex","title":"Pots","status":"awaiting-review","created":"2026-12-23T10:00:00Z","blocks":[{"type":"ask","id":"q","prompt":"Which pot?","mode":"text"}]}`)
+	w.init()
+	if p := w.view().Projects[0]; p.Bare {
+		t.Error("said before anything was read")
+	}
+	w.refresh(time.Hour)
+	for i, bare := range []bool{true, false, false, true} {
+		p := w.view().Projects[i]
+		if p.Bare != bare || bare != strings.Contains(p.Limit, "No board and no recent report") {
+			t.Errorf("%s: bare %v, %q", p.Name, p.Bare, p.Limit)
+		}
+	}
+}
+
+// A home folder behind a link is common on Linux. The reader follows no link, so the file is
+// kept under the real folder, whichever way it was named.
+func TestAConversationUnderALinkedHome(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "Garden").talk()
+	linked := filepath.Join(t.TempDir(), "home")
+	if err := os.Symlink(w.root, linked); err != nil {
+		t.Fatal(err)
+	}
+	e := w.conf[0]
+	for _, path := range []string{e.Conversation, strings.Replace(e.Conversation, w.root, linked, 1)} {
+		e.Conversation = path
+		p, err := e.enroll("test-mac", linked)
+		if err != nil {
+			t.Errorf("%s: %v", path, err)
+		} else if got := p.Sources[1].Grant.Path; got != w.conf[0].Conversation {
+			t.Errorf("kept %s", got)
+		}
+	}
+}
+
+// Another version of Codex is the likely reason, so it is named.
+func TestAnotherKindOfConversationIsNamed(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "Garden").talk()
+	w.init()
+	w.err = threadsource.ErrForm
+	w.refresh(time.Hour)
+	has(t, w.shown(), "Codex "+threadsource.Versions)
+}
+
+// Without the commits nobody can tell if a board is out of date, so that is a gap.
+func TestHistoryThatCannotBeReadIsAGap(t *testing.T) {
+	t.Parallel()
+	zero, one := strings.Repeat("0", 40), strings.Repeat("1", 40)
+	good := fmt.Sprintf("%s %s A <a@b.example> %d +0000\tcommit: x\n", zero, one, noon.Unix()-3600)
+	for name, c := range map[string]struct {
+		log string
+		gap bool
+	}{"none": {"", false}, "good": {good, false}, "malformed": {good + "nonsense\n", true}} {
+		w := newWorld(t, "Garden")
+		w.board(0, "2026-12-23", "## Later\n### [later] Alpha pot\n")
+		if c.log != "" {
+			git := filepath.Join(w.conf[0].Checkouts[0], ".git")
+			w.write(filepath.Join(git, "HEAD"), "ref: refs/heads/main\n")
+			w.write(filepath.Join(git, "logs/HEAD"), c.log)
+			w.write(filepath.Join(git, "logs/refs/heads/main"), good)
+		}
+		w.init()
+		w.refresh(time.Hour)
+		if p := w.view().Projects[0]; strings.Contains(p.Limit, "Some commits not read") != c.gap {
+			t.Errorf("%s: %q, %+v", name, p.Limit, p.Read)
+		}
 	}
 }

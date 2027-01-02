@@ -156,6 +156,9 @@ func threadAdd(app *thread.App, args []string, in io.Reader, terminal bool, out 
 		if err != nil {
 			return err
 		}
+		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+			return errors.New("there is no session file at " + path)
+		}
 		e.Conversation = path
 	}
 	if err := app.Check(e); err != nil {

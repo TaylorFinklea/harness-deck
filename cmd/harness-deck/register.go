@@ -127,7 +127,7 @@ func writeConfigMap(path string, m map[string]any) error {
 	if err != nil {
 		return err
 	}
-	return jsonfile.AtomicWrite(path, append(body, '\n'), 0o644)
+	return jsonfile.AtomicWrite(path, append(body, '\n'), jsonfile.Perm(path))
 }
 
 // stringSlice coerces a JSON-decoded value to []string, accepting both

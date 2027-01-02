@@ -39,7 +39,7 @@
 
   let mode = 'NORMAL';        // NORMAL | INSERT | COMMAND | SEARCH
   let buffer = '';            // operator pending (g, etc.)
-  let lastFind = '';
+  let searching = false;
   let matches = [];
   let matchIdx = -1;
 
@@ -145,10 +145,20 @@
   const sections = () => Array.from(scopeRoot().querySelectorAll('[data-vim-section]')).filter(visible);
   const headings = () => Array.from(scopeRoot().querySelectorAll('[data-vim-heading], h1, h2, h3, h4')).filter(visible);
 
+  // What a search skips: what is folded away, and the answers and the words that a question had
+  // before, because it would go to a question that says something else now.
+  const NOT_SEARCHED = '#vim-prompt, .vim-no-search, script, style, details:not([open]) > :not(summary), ' +
+    '.ask-earlier, .ask-then, .ask-prior-item';
+
+  // wentTo tells the page which place a jump or a search went to. What a search finds while it
+  // is typed is no place yet.
+  const wentTo = (el) => el && el.dispatchEvent(new CustomEvent('vim:goto', { bubbles: true }));
+
   const jumpTo = (el) => {
     if (!el) return;
     const r = el.getBoundingClientRect();
     scroller().scrollTo({ top: scroller().scrollTop + r.top - HDDom.chromeHeight() - 16, behavior: 'auto' });
+    wentTo(el);
     // ephemeral flash so the user sees what they jumped to
     el.classList.add('vim-flash');
     setTimeout(() => el.classList.remove('vim-flash'), 400);
@@ -182,7 +192,7 @@
     const walker = document.createTreeWalker(scopeRoot().body || scopeRoot(), NodeFilter.SHOW_TEXT, {
       acceptNode: (n) => {
         if (!n.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
-        if (!n.parentElement || n.parentElement.closest('#vim-prompt, .vim-no-search, script, style')) return NodeFilter.FILTER_REJECT;
+        if (!n.parentElement || n.parentElement.closest(NOT_SEARCHED)) return NodeFilter.FILTER_REJECT;
         return NodeFilter.FILTER_ACCEPT;
       },
     });
@@ -228,6 +238,7 @@
     if (!matches.length) return;
     matchIdx = (matchIdx + d + matches.length) % matches.length;
     focusMatch();
+    wentTo(matches[matchIdx]);
   };
 
   /* ---------- command palette ---------- */
@@ -508,6 +519,7 @@
       buffer = '';
       hidePrompt();
       clearMatches();
+      searching = false;
       toggleHelp(false);
       setMode('NORMAL');
       return;
@@ -538,12 +550,14 @@
       case 'N': stepMatch(-1); e.preventDefault(); break;
       case '/': {
         setMode('SEARCH');
+        searching = true;
         showPrompt('/', 'incremental search · Enter to commit · Esc to cancel');
         const inp = prompt.querySelector('input');
         inp.oninput = () => doSearch(inp.value);
         inp.onkeydown = (ev) => {
-          if (ev.key === 'Enter') { lastFind = inp.value; hidePrompt(); setMode('NORMAL'); }
-          if (ev.key === 'Escape') { clearMatches(); hidePrompt(); setMode('NORMAL'); }
+          if (ev.key === 'Enter' && (ev.isComposing || ev.keyCode === 229)) return; // it confirms a word, not the search
+          if (ev.key === 'Enter') { hidePrompt(); setMode('NORMAL'); if (inp.value) wentTo(matches[matchIdx]); }
+          if (ev.key === 'Escape') { clearMatches(); searching = false; hidePrompt(); setMode('NORMAL'); }
         };
         e.preventDefault(); break;
       }
@@ -615,6 +629,8 @@
   NS.setMode = setMode;
   NS.flash = flash;
   NS.getMode = () => mode;
+  // From / until Esc, n and N belong to the search, also if nothing was typed or found.
+  NS.searching = () => searching;
   // addCommand lets later-loaded modules (the aggregator, in particular)
   // wire `:foo`-style commands into the palette without having to
   // restart the init handshake. Names are case-sensitive and unique;

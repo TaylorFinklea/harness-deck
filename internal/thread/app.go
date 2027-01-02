@@ -406,7 +406,7 @@ func (a *App) Refresh(ctx context.Context) error {
 		return errNone
 	}
 	if !now.After(st.Refreshed) {
-		return refusal("the last check has the time " + st.Refreshed.In(now.Location()).Format("Jan 2 2006, 3:04 PM") + ", and the clock of this Mac is not past that, so nothing was read. Look at the clock. If it was wrong at the last check, hdeck thread remove --all starts again, and deletes what you said")
+		return refusal("the last check has the time " + st.Refreshed.In(now.Location()).Format("Jan 2 2006, 3:04 PM") + ", and the clock of this computer is not past that, so nothing was read. Look at the clock. If it was wrong at the last check, hdeck thread remove --all starts again, and deletes what you said")
 	}
 	if err := a.with(func(f *folder, now *State) error {
 		now.keepApart(a.CentralDir)

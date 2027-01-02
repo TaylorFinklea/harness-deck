@@ -130,7 +130,7 @@ func cmdCert(args []string) {
 	if err := os.MkdirAll(filepath.Dir(config.Path()), 0o755); err != nil {
 		fatal("cert: mkdir config", err)
 	}
-	if err := writeFileAtomic(config.Path(), patched, 0o644); err != nil {
+	if err := writeFileAtomic(config.Path(), patched, jsonfile.Perm(config.Path())); err != nil {
 		fatal("cert: write config", err)
 	}
 	fmt.Printf("updated %s (tls.cert, tls.key%s)\n", config.Path(), publicURLNote(raw))

@@ -97,7 +97,7 @@
     heard.textContent = 'Thread is closed.';
     const page = div('ib-lock', el('h1', '', icon('thread'), 'Thread is closed'),
       el('p', '', opened ? 'Harness Deck stopped, or this page lost its connection to it.' : 'This page opens once, and only from your own account.'),
-      el('p', '', 'To open it, run ', el('code', '', 'hdeck thread'), ' in a terminal on this Mac.'));
+      el('p', '', 'To open it, run ', el('code', '', 'hdeck thread'), ' in a terminal on this computer.'));
     if (words.length) page.append(el('h2', '', 'What you had typed, and not saved'), ...words.map(t => { const a = el('textarea', 'ib-text ib-short'); a.value = t; a.readOnly = true; return named(a, 'Not saved'); }));
     box.replaceChildren(page);
   }
@@ -120,7 +120,7 @@
   function build() {
     records = new Map(); renamed = new Map();
     projects = view.projects.map(d => {
-      const p = { id: d.id, name: d.name, n: d.color, limit: d.limit, lead: d.lead, read: d.read, hidden: d.hidden };
+      const p = { id: d.id, name: d.name, n: d.color, limit: d.limit, bare: d.bare, lead: d.lead, read: d.read, hidden: d.hidden };
       const link = r => ({ ...r, project: p, links: new Set(), said: [] });
       const rows = d.rows.map(link);
       const acts = d.acts.map(a => {
@@ -289,7 +289,7 @@
   const projectButton = p => named(button('ib-name', () => showProject(p), tile(p), span('ib-cut', p.name)), 'Open ' + p.name + ' items');
   const returnButton = (label, run = back) => named(button('ib-return', run, icon('back'), label), label ? 'Back to ' + label : 'Back');
   const subtitle = p => p.limit || (p.cover.old ? 'Read, but a board may be out of date' : 'Everything you added was read');
-  const noRequest = p => p.copied.length ? 'Nothing else waits for you' : p.unclear.length ? 'No clear request' : view.check ? 'Nothing waits for you' : 'Not checked yet';
+  const noRequest = p => p.bare ? 'Nothing to go by' : p.copied.length ? 'Nothing else waits for you' : p.unclear.length ? 'No clear request' : view.check ? 'Nothing waits for you' : 'Not checked yet';
   const checkedLabel = () => span('ib-checked', view.check ? `Checked ${view.check === view.date ? 'today' : fmtDate(view.check)}, ${clockText(view.clock)}` : 'Not checked yet');
   const checkButton = cls => { const b = button(cls, check, icon('check'), checking ? 'Checking…' : 'Check now', !checking && key('G')); b.disabled = checking; return b; };
   const countView = v => v === 'gaps' ? global.gaps.filter(r => r.project.limit).length : global[v].length;
@@ -340,7 +340,7 @@
     b.dataset.item = r.id;
     return active(b, r === selected);
   }
-  const emptyText = () => !projects.length ? '' : !view.check ? 'Nothing was read yet. Check now reads what you added.' : { unclear: 'Nothing is unclear.', fyi: 'No updates to show.' }[state.view] || 'Nothing waits for you. Each project keeps its timeline.';
+  const emptyText = () => !projects.length ? '' : !view.check ? 'Nothing was read yet. Check now reads what you added.' : { unclear: 'Nothing is unclear.', fyi: 'No updates to show.' }[state.view] || (scope ? scope.bare : projects.every(p => p.bare)) && 'No board and no recent report was found, so there is nothing to go by.' || 'Nothing waits for you. Each project keeps its timeline.';
   function itemList() {
     const list = div('ib-scroll ib-items');
     if (!visible.length) list.append(el('p', 'ib-empty', emptyText()));
@@ -461,7 +461,7 @@
       accept(v);
       const now = projects.flatMap(p => p.timeline), known = new Set(now.flatMap(r => [r.id, ...(r.was || [])]));
       const n = now.filter(news).length + waited.filter(id => !known.has(id)).length, need = projects.flatMap(p => p.need).length;
-      text = { text: first ? `Checked. ${need ? nth(need, 'thing needs', 'things need') + ' you' : 'Nothing needs you'}` : n ? `Checked. ${nth(n, 'thing is', 'things are')} new or changed` : 'Checked. Nothing changed' };
+      text = { text: first ? `Checked. ${need ? nth(need, 'thing needs', 'things need') + ' you' : projects.every(p => p.bare) ? 'No board and no recent report was found' : 'Nothing needs you'}` : n ? `Checked. ${nth(n, 'thing is', 'things are')} new or changed` : 'Checked. Nothing changed' };
     } catch (e) {
       if (locked) return;
       text = { text: e.message, bad: true };
@@ -542,6 +542,18 @@
     if (!intentsOf(r).includes(d.intent)) d.intent = usual(r)[0];
     return d;
   }
+  const AGAIN = 'This changed after you wrote that. Check if your words still fit.';
+  // Each kind of message is its own draft, so each keeps what it was written about.
+  const outdated = (d, r) => !!d.seen?.[d.intent] && d.seen[d.intent] !== r.shown;
+  const wrote = (d, r) => { d.edited = true; (d.seen ||= {})[d.intent] = r.shown; };
+  // The first try to save such words only asks you to look.
+  function looked(d, r, warn, area) {
+    if (!outdated(d, r)) return true;
+    d.seen[d.intent] = r.shown;
+    warn.textContent = 'This changed after you wrote that. If your words still fit, do that once more.';
+    area.focus();
+    return false;
+  }
   const listOf = r => (r.items || []).map(x => x.shown).join();
   // A closed item counts as told only while its own line stands in the message.
   function stillNamed(text, items) {
@@ -553,11 +565,11 @@
 
   function messageForm(r) {
     const p = r.project, d = drafted(r), others = r.items ? [] : (p.board?.items || []).filter(x => x.id !== r.id);
-    const old = d.edited && r.items && d.list !== listOf(r);
-    const area = named(el('textarea', 'ib-text'), 'Message'), warn = el('p', 'ib-warn', old ? 'The list changed after you wrote this. Compare it with the items above, or start again.' : '');
+    const old = d.edited && r.items && d.list !== listOf(r), stale = outdated(d, r);
+    const area = named(el('textarea', 'ib-text'), 'Message'), warn = el('p', 'ib-warn', old ? 'The list changed after you wrote this. Compare it with the items above, or start again.' : stale ? AGAIN : '');
     warn.setAttribute('role', 'alert');
     area.value = d.text[d.intent] ?? draft(r, d.intent);
-    area.addEventListener('input', () => { d.text[d.intent] = area.value; d.edited = true; d.list = listOf(r); grow(area); warn.textContent = ''; tail(); });
+    area.addEventListener('input', () => { d.text[d.intent] = area.value; wrote(d, r); d.list = listOf(r); grow(area); warn.textContent = ''; tail(); });
     const again = change => { change(); draw('form'); };
     const fills = () => /What is true:\s*$/.test(area.value); // the note goes where it is asked for
     const extra = () => (d.note && r.note ? fills() ? ' ' + ended(r.note) : `\n\nWhat I know: ${ended(r.note)}` : '') + (d.ride && others.length ? `\n\nI also closed these. Please make ${boardsOf(r, others)} match.\n${settledLines(others)}` : '');
@@ -571,13 +583,13 @@
         warn.textContent = { 'My answer': 'Write your answer first.', 'What I want you to do': 'Write what you want done first.', 'What is true': r.note ? 'Write what is true first, or add your note.' : 'Write what is true first.' }[blank] || 'The message is empty.';
         return area.focus();
       }
-      if (acting) return;
+      if (acting || !looked(d, r, warn, area)) return;
       const text = body(), sent = d.text[d.intent];
       if (!await copy(text, area)) { warn.textContent = 'The browser did not allow copying. Select the text and copy it yourself.'; return; }
       const closed = r.items ? stillNamed(text, r.items) : d.ride ? others : [];
       const got = await say(r, 'copy', { text, intent: d.intent, told: closed.map(x => ({ id: x.id, shown: x.shown })) });
       if (!got) { const w = find('.ib-form .ib-warn', box); if (w?.textContent) w.textContent = 'The text is copied. ' + w.textContent; return; }
-      if (d.text[d.intent] === sent) delete d.text[d.intent]; // you may have typed on meanwhile
+      if (d.text[d.intent] === sent) { delete d.text[d.intent]; delete d.seen?.[d.intent]; } // you may have typed on meanwhile
       const rest = Object.keys(d.text); // of another kind
       if (rest.length) d.intent = rest.includes(d.intent) ? d.intent : rest[0]; else delete drafts.msg[r.id];
       settle(r, got, `Copied. Paste it into the session of ${p.lead ? 'the lead' : 'an agent'} of ${p.name}`, listed(r));
@@ -587,7 +599,10 @@
       kinds.childElementCount > 1 && kinds, area,
       r.note && tickBox(!!d.note, v => again(() => { d.note = v; }), 'Add my note'),
       others.length > 0 && tickBox(!!d.ride, v => again(() => { d.ride = v; }), `Also ask for the board to match ${nth(others.length, 'item', 'items')} you closed`), more_, warn,
-      div('ib-acts', button('ib-act ib-go', finish, 'Copy message', key('⌘↵')), button('ib-act ib-plain', back, 'Close', key('Esc')), old && button('ib-act ib-plain', () => again(() => { delete drafts.msg[r.id]; }), 'Start again')),
+      div('ib-acts', button('ib-act ib-go', finish, 'Copy message', key('⌘↵')), button('ib-act ib-plain', back, 'Close', key('Esc')), (old || stale) && button('ib-act ib-plain', () => again(() => { // only this kind of message
+        delete d.text[d.intent]; delete d.seen?.[d.intent];
+        if (!Object.keys(d.text).length) delete drafts.msg[r.id];
+      }), 'Start again')),
       r.can.o && el('p', 'ib-hint', 'This only writes to the agent. To answer the question itself, use Answer in Deck.'),
       el('p', 'ib-hint', `Paste it into the session yourself. Thread does not see if it was sent${listed(r) ? '' : ', so the item is back on your list at the next check'}.`)), 'Message');
     form.addEventListener('submit', e => e.preventDefault());
@@ -608,17 +623,17 @@
   }
   function fixForm(r) {
     const d = drafts.fix[r.id] || { ...origins(r), text: r.note || '', keep: !!r.keep };
-    const touched = () => { d.edited = true; drafts.fix[r.id] = d; };
-    const area = el('textarea', 'ib-text ib-short'), warn = el('p', 'ib-warn');
+    const touched = () => { wrote(d, r); drafts.fix[r.id] = d; }, stale = outdated(d, r);
+    const area = el('textarea', 'ib-text ib-short'), warn = el('p', 'ib-warn', stale ? AGAIN : '');
     area.value = d.text;
     area.placeholder = waits(r) ? 'For example: we settled on 4 dollars on Dec 26' : r.type === 'card' ? 'For example: this was finished on Dec 28' : 'For example: it fails on the older phone';
     warn.setAttribute('role', 'alert');
     area.addEventListener('input', () => { d.text = area.value; warn.textContent = ''; grow(area); touched(); });
     const choice = (keep, name) => el('label', '', Object.assign(el('input'), { type: 'radio', name: 'keep', checked: d.keep === keep, onchange: () => { d.keep = keep; touched(); } }), name);
-    const finish = () => { if (!area.value.trim()) { warn.textContent = 'Write what is true, in your own words.'; return area.focus(); } correct(r, area.value.trim(), !!r.sides && d.keep); };
+    const finish = () => { if (!area.value.trim()) { warn.textContent = 'Write what is true, in your own words.'; return area.focus(); } if (looked(d, r, warn, area)) correct(r, area.value.trim(), !!r.sides && d.keep); };
     const where = { Board: 'The board keeps its words until someone changes it there.', 'Deck report': 'Deck still waits for its own answer.' }[r.from] || 'The conversation stays as it is.';
     const form = named(el('form', 'ib-form', el('label', 'ib-label', 'What is actually true?', area), r.sides && named(div('ib-after', choice(false, r.sides[0]), choice(true, r.sides[1])), 'After this'), warn,
-      div('ib-acts', button('ib-act ib-go', finish, 'Save', key('⌘↵')), button('ib-act ib-plain', back, 'Close', key('Esc'))),
+      div('ib-acts', button('ib-act ib-go', finish, 'Save', key('⌘↵')), button('ib-act ib-plain', back, 'Close', key('Esc')), stale && button('ib-act ib-plain', () => { delete drafts.fix[r.id]; draw('form'); }, 'Start again')),
       el('p', 'ib-hint', `Your words stay with this item in later checks. ${where}`)), 'Correct');
     form.addEventListener('submit', e => e.preventDefault());
     form.submitNow = finish;
@@ -753,8 +768,10 @@
       button('ib-link', async () => { const all = [...lost], ok = await copy(all.join('\n\n')); if (ok) lost = lost.filter(t => !all.includes(t)); notice = { text: ok ? 'Copied what you typed' : 'The browser did not allow copying', bad: !ok }; draw(); }, 'Copy it'),
       button('ib-link', () => { lost = []; draw(); }, 'Forget it'));
   }
+  // The button that says so is not there in a narrow window.
+  const news = () => checking && narrow.matches ? el('p', 'ib-hint', 'Checking…') : toast();
   function foot() {
-    const node = div('ib-foot', rescue(), toast()), a = timeline && anchor();
+    const node = div('ib-foot', rescue(), news()), a = timeline && anchor();
     if (a && a.project === timeline) node.append(button('ib-return-item', () => go(itemsState()), icon('back'), icon('link'), span('ib-cut', 'Related to ', el('b', '', a.title)), span('ib-rel-count', `${visible.filter(connected).length} of ${timeline.timeline.filter(connected).length}`)));
     else if (!timeline && !scope && state.view !== 'gaps') {
       const n = projects.filter(p => p.limit).length;
@@ -767,7 +784,7 @@
     return node;
   }
   function firstRun() {
-    return div('ib-lock', el('h1', '', icon('thread'), 'Thread'), el('p', '', 'No project is added yet. Thread reads only what you name, on this Mac.'),
+    return div('ib-lock', el('h1', '', icon('thread'), 'Thread'), el('p', '', 'No project is added yet. Thread reads only what you name, on this computer.'),
       el('pre', '', 'hdeck thread add --name Garden --checkout ~/git/garden'), el('p', '', 'The command shows what will be read and kept, and asks before it saves anything. This page then updates by itself.'), rescue());
   }
   function queue() {
@@ -818,14 +835,18 @@
     heard.textContent = [lost.length > rescued && ended(LOST), notice?.text].filter(Boolean).join(' ');
     spoken = notice; rescued = lost.length;
   }
+  // A narrow window that shows one item has no other place for news.
+  const readerFoot = () => (checking || notice || lost.length > 0) && div('ib-foot', rescue(), news());
   // All but the reader, for what changes while you read or write there.
   function drawAround() {
     announce();
     const column = find('.ib-queue', box), side = find('.ib-rail', box), held = document.activeElement?.closest('.ib-reader') ? document.activeElement : null;
     if (!projects.length || !column && !narrow.matches) return draw();
     keepScroll();
+    if (!column) { const reader = find('.ib-reader', box), foot = readerFoot(); find('.ib-foot', reader)?.remove(); if (foot) reader.append(foot); }
     if (side) { const now = rail(); side.replaceWith(now); now.scrollTop = scroll.get('rail') || 0; }
-    if (column && !find('.ib-form', column)) { column.replaceWith(queue()); weave(); const row = putScroll(); if (!held && !dialog.open) row?.focus({ preventScroll: true }); }
+    if (column && find('.ib-form', column)) find('.ib-foot', column)?.replaceWith(foot());
+    else if (column) { column.replaceWith(queue()); weave(); const row = putScroll(); if (!held && !dialog.open) row?.focus({ preventScroll: true }); }
   }
   function draw(focus) {
     if (locked || !view) return;
@@ -837,7 +858,7 @@
     if (!slim || onlyReader) {
       const header = timeline ? div('ib-head' + hue(timeline), el('h2', '', current ? fmtDate(current.date, true) : 'Timeline'), current && span('ib-date', stamp(current))) : selected ? heading(selected.project, selected) : div('ib-head');
       const detail = current ? timeline ? readEvent(current) : readItem(current) : div('ib-copy', el('h2', '', view.check ? 'Nothing selected' : 'Not checked yet'), el('p', 'ib-explain', emptyText()), !view.check && div('ib-acts', checkButton('ib-act ib-go')));
-      shell.append(div('ib-column ib-reader' + hue(timeline || selected?.project), header, div('ib-scroll ib-read', detail), onlyReader && (notice || lost.length > 0) && div('ib-foot', rescue(), toast())));
+      shell.append(div('ib-column ib-reader' + hue(timeline || selected?.project), header, div('ib-scroll ib-read', detail), onlyReader && readerFoot()));
     }
     box.replaceChildren(...(slim ? [shell] : [rail(), shell]));
     weave();
@@ -872,7 +893,7 @@
   function showKeys() {
     const facts = [['D', 'Say it is done, or confirm a report'], ['E', 'Correct it in your words'], ['R', 'Write a message to copy'], ['Z', 'Undo what the page names'], ['B', 'Bring back something closed'], ['O', 'Answer in Deck'], ['⌘ Return', 'Save, or copy the message'], ['G', 'Check now'],
       ['J / K', 'Next or previous row'], ['Return', 'Show the records'], ['H', 'Timeline and back'], ['A', 'Choose a project'], ['← / →', 'Switch views, projects or filters'], ['N / U / F', 'Needs you, Unclear or FYI'], ['C', 'Coverage'], ['Esc', 'Back']];
-    modal('Shortcuts', div('ib-tools', narrow.matches && div('ib-acts', button('ib-act ib-go', () => { dialog.close(); check(); }, 'Check now'), checkedLabel()), el('dl', 'ib-facts', ...facts.flatMap(([a, b]) => [el('dt', '', a), el('dd', '', b)]))));
+    modal('Shortcuts', div('ib-tools', narrow.matches && div('ib-acts', !checking && button('ib-act ib-go', () => { dialog.close(); check(); }, 'Check now'), checkedLabel()), el('dl', 'ib-facts', ...facts.flatMap(([a, b]) => [el('dt', '', a), el('dd', '', b)]))));
   }
 
   // ---- keys ----

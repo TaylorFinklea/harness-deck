@@ -190,8 +190,9 @@ func TestAnswersAreTrustedOnlyWhenWholeAndMatching(t *testing.T) {
 			if q.State != tc.want || (q.Answer != "") != (tc.want == Answered) || (q.Why != "") != (tc.want == Unknown) {
 				t.Fatalf("question = %+v, want %s", q, tc.want)
 			}
-			// Deck shows what is in the file under this id, and takes no other answer then.
-			shown, _ := respond.Load(dir)
+			// Deck shows what is in the file under this id, and takes no other answer then. It
+			// does not show the answers to another report.
+			shown, _ := respond.LoadFor(dir, "app", "r")
 			if _, there := shown.Responses["ok"]; q.ID == "ok" && q.Filed != there {
 				t.Errorf("filed = %v, but Deck has %+v", q.Filed, shown)
 			}

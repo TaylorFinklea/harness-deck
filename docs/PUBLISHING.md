@@ -265,7 +265,8 @@ report offered (an approval is exactly `approved` or `changes-requested`, a
 choice is one of your `options`), so you can match on the value directly.
 
 If `responses.json` doesn't exist, the user hasn't answered yet — no error,
-just an empty answer set.
+just an empty answer set. Ignore the file unless its `project` and `run` are your
+report's. Otherwise it came with a copied folder or an earlier report.
 
 `asked` is the question as the user saw it. The answer is for those words only.
 If you change an answered question, even to fix a typo, a report that awaits

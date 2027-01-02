@@ -526,6 +526,13 @@ func (e Enrollment) enroll(host, home string) (*Project, error) {
 		})
 	}
 	if path := e.Conversation; path != "" {
+		// The reader follows no link, so the file is kept under the real home folder.
+		if real, err := filepath.EvalSymlinks(home); err == nil && real != home {
+			if rel, below := strings.CutPrefix(path, strings.TrimSuffix(home, "/")+"/"); below {
+				path = filepath.Clean(real) + "/" + rel
+			}
+			home = real
+		}
 		day, file := filepath.Split(strings.TrimPrefix(path, filepath.Join(home, ".codex", "sessions")+"/"))
 		id := threadFile.FindStringSubmatch(file)
 		if filepath.Clean(path) != path || id == nil || !threadDir.MatchString(strings.TrimSuffix(day, "/")) {

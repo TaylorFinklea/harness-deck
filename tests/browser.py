@@ -4,7 +4,7 @@ Run: python -m pip install -r tests/requirements.txt
      python -m playwright install chromium
      python tests/browser.py
 Optional: HDECK_TEST_BINARY=/path/to/hdeck HDECK_BROWSER_PATH=/path/to/browser
-          HDECK_TEST_BROWSER=webkit (default: chromium)
+          HDECK_TEST_BROWSER=webkit or firefox (default: chromium)
 Fixtures, config, responses, browser state and the server all live in temp dirs.
 """
 import datetime
@@ -61,7 +61,7 @@ class BrowserTests(unittest.TestCase):
         if os.environ.get('HDECK_BROWSER_PATH'):
             options['executable_path'] = os.environ['HDECK_BROWSER_PATH']
         engine = os.environ.get('HDECK_TEST_BROWSER', 'chromium')
-        if engine not in ('chromium', 'webkit'):
+        if engine not in ('chromium', 'webkit', 'firefox'):
             raise ValueError(f'Unsupported HDECK_TEST_BROWSER: {engine}')
         cls.browser = getattr(cls.playwright, engine).launch(**options)
 
@@ -197,7 +197,7 @@ class BrowserTests(unittest.TestCase):
         answers = directory / 'responses.json'
         self.assertFalse(answers.exists())
         later = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=1)).strftime('%Y-%m-%dT%H:%M:%SZ')
-        saved = json.dumps({'responses': {block: {'value': 'B', 'at': later}}})
+        saved = json.dumps({'run': 'middle', 'project': 'alpha', 'responses': {block: {'block': block, 'value': 'B', 'at': later}}})
         answers.write_text(saved)
         destination = self.notification_tap(path, other=other)
         self.assertEqual(destination, path)
@@ -432,6 +432,7 @@ class BrowserTests(unittest.TestCase):
         self.page.goto(self.url + f'/r/{project}/{run}')
         expect(self.page.locator('h1')).to_be_visible()
         expect(self.page.locator('.block-fallback')).to_have_count(0)
+        self.page.wait_for_timeout(450)  # a new page takes no answer by key at first
 
     def rewrite_blocks(self, blocks):
         path = self.root / 'reports' / 'alpha' / 'middle' / 'report.json'
@@ -528,6 +529,7 @@ class BrowserTests(unittest.TestCase):
         expect(self.page.locator('.tree-active')).to_be_focused()
         self.keys('Escape', '2')
         expect(self.page).to_have_url(self.url + '/r/zeta/newest')
+        self.page.wait_for_load_state()  # no key is heard before
         self.keys('g', 'x')
         expect(self.page.locator('#hd-pin-btn')).to_have_attribute('data-pinned', 'false')
         # g x unpins; it must never fall through to the report's x (close).
@@ -808,6 +810,7 @@ class BrowserTests(unittest.TestCase):
         responses = json.loads((self.root / 'reports/alpha/middle/responses.json').read_text())
         self.assertIn('Full rollout', json.dumps(responses))
         expect(self.page.locator('.ask-focused')).to_have_id('sec-3')
+        self.page.wait_for_timeout(450)
         self.keys('1')
         expect(self.page.locator('#sec-3 .ask-answered')).to_be_visible()
 
@@ -852,6 +855,715 @@ class BrowserTests(unittest.TestCase):
                 self.keys(*keys)
                 expect(self.page.locator('.ask-answered')).to_contain_text(value)
 
+    def test_answer_keys_never_guess(self):
+        # N once recorded "Yes, deploy now", because of the "no" in "now".
+        sent = []
+        self.page.on('request', lambda r: sent.append(r.post_data_json['value']) if r.url.endswith('/respond') else None)
+        for options, key, value in ((['Yes, deploy now', 'No'], 'n', 'No'), (['Yes, deploy now', 'Not yet'], 'n', None),
+                                    (['Yesterday', 'Today'], 'y', None), (['No', 'no'], 'n', None)):
+            with self.subTest(options=options, key=key):
+                sent.clear()
+                self.rewrite_blocks([{'type': 'ask', 'id': 'go', 'prompt': 'Deploy?', 'mode': 'choice', 'options': options}])
+                self.keys(key)
+                if value:
+                    expect(self.page.locator('.ask-answered')).to_contain_text(value)
+                self.page.wait_for_timeout(200)
+                self.assertEqual(sent, [value] if value else [])
+        self.rewrite_blocks([{'type': 'decision', 'id': 'path', 'prompt': 'Choose a path',
+                              'a': {'tag': 'A', 'title': 'Ship now'}, 'b': {'tag': 'B', 'title': 'Yes, later'}}])
+        sent.clear()
+        self.keys('n', 'y')
+        self.page.wait_for_timeout(200)
+        self.assertEqual(sent, [])
+
+    def watch_answers(self, blocks):
+        # Shows a report with these blocks and no answers, and returns a list of what is sent.
+        if not hasattr(self, 'sent'):
+            self.sent = []
+            self.page.on('request', lambda r: self.sent.append((r.post_data_json['block'], r.post_data_json['value'], r.post_data_json['note'])) if r.url.endswith('/respond') else None)
+        (self.root / 'reports/alpha/middle/responses.json').unlink(missing_ok=True)
+        self.rewrite_blocks(blocks)
+        self.sent.clear()
+
+    def approvals(self, *between):
+        return [{'type': 'approval', 'id': 'production', 'prompt': 'Approve production?'}, *between,
+                {'type': 'approval', 'id': 'staging', 'prompt': 'Approve staging?'}, *between,
+                {'type': 'approval', 'id': 'deletion', 'prompt': 'Approve deletion?'}]
+
+    FILLER = {'type': 'prose', 'markdown': '\n\n'.join(f'Needle line {n}.' for n in range(80))}
+
+    def assert_answered(self, *answer):
+        expect(self.page.locator(f'[data-block-id="{answer[0]}"] .ask-answered')).to_contain_text(answer[1])
+        self.assertEqual(self.sent, [answer])
+
+    def assert_not_answered(self):
+        self.page.wait_for_timeout(200)
+        self.assertEqual(self.sent, [])
+
+    def armed(self, block):
+        expect(self.page.locator('.panel.ask-focused')).to_have_attribute('data-block-id', block)
+
+    def test_answer_keys_follow_the_note_that_was_written(self):
+        # Y once approved the first question, or the next one, and not the one with the note.
+        for between in ((), (self.FILLER,)):
+            for leave in ('Escape', 'Tab'):
+                with self.subTest(leave=leave, apart=bool(between)):
+                    self.watch_answers(self.approvals(*between))
+                    note = self.page.locator('[data-block-id="staging"] .hd-note')
+                    note.scroll_into_view_if_needed()
+                    note.click()
+                    self.page.keyboard.type('Staging only')
+                    self.keys(leave)
+                    expect(self.page.locator('#status')).to_have_attribute('data-vim-mode', 'NORMAL')
+                    self.armed('staging')
+                    self.keys('y')
+                    self.page.wait_for_timeout(100)
+                    if not self.sent:  # its buttons were not in view
+                        self.keys('y')
+                    self.assert_answered('staging', 'approved', 'Staging only')
+        self.watch_answers(self.approvals())
+        self.page.locator('[data-block-id="staging"] .hd-note').click()
+        self.keys('Tab')  # nothing is written, so this goes on
+        self.armed('deletion')
+
+    def test_answer_keys_answer_only_what_is_in_view(self):
+        for key, value in (('y', 'approved'), ('Enter', 'approved'), ('2', 'changes-requested')):
+            with self.subTest(key=key):
+                # Another question is in view, so the keys go there first.
+                self.watch_answers(self.approvals(self.FILLER))
+                self.keys('G', key)
+                self.assert_not_answered()
+                self.armed('deletion')
+                self.keys(key)
+                self.assert_answered('deletion', value, '')
+                # No question is in view, so the page goes back to the one that is asked.
+                self.watch_answers(self.approvals(self.FILLER))
+                self.page.evaluate('window.scrollTo(0, 900)')
+                self.keys(key)
+                self.assert_not_answered()
+                expect(self.page.locator('[data-block-id="production"] .ask-controls')).to_be_in_viewport(ratio=1)
+                self.keys(key)
+                self.assert_answered('production', value, '')
+        # The keys go there also if the question that they leave has no such answer, or is answered.
+        for key, value in (('y', 'approved'), ('n', 'changes-requested')):
+            with self.subTest(no_such_answer=key):
+                self.watch_answers([{'type': 'ask', 'id': 'pick', 'mode': 'choice', 'prompt': 'Which?', 'options': ['One', 'Two']}, self.FILLER, *self.approvals()])
+                self.keys('G', key)
+                self.assert_not_answered()
+                self.armed('production')
+                self.keys(key)
+                self.assert_answered('production', value, '')
+        # A button behind the header or the status bar is not in view.
+        for edge in ('header', 'status bar'):
+            with self.subTest(edge=edge):
+                self.watch_answers([self.FILLER, *self.approvals(self.FILLER)])
+                self.page.evaluate('''edge => {
+                    const button = document.querySelector('[data-block-id="production"] .hd-respond').getBoundingClientRect();
+                    const to = edge === 'header' ? HDDom.chromeHeight() - button.height + 1 : document.getElementById('status').getBoundingClientRect().top - 1;
+                    window.scrollBy(0, button.top - to);
+                }''', edge)
+                self.keys('y')
+                self.assert_not_answered()
+                self.keys('y')
+                self.assert_answered('production', 'approved', '')
+        # Nor is a tick that has the focus.
+        self.watch_answers([{'type': 'ask', 'id': 'pick', 'mode': 'multi', 'prompt': 'Which?', 'options': ['One', 'Two']}, self.FILLER])
+        box = self.page.locator('.hd-check').first
+        box.check()
+        box.focus()
+        self.page.evaluate('window.scrollBy(0, 900)')
+        self.keys('Space')
+        expect(box).to_be_checked()
+        expect(box).to_be_in_viewport(ratio=1)
+        self.keys('Space')
+        expect(box).not_to_be_checked()
+        # Nor is an option whose last words are not.
+        self.page.set_viewport_size({'width': 390, 'height': 560})
+        self.watch_answers([self.FILLER, {'type': 'ask', 'id': 'pick', 'mode': 'choice', 'prompt': 'Which?', 'options': ['Deploy this ' + 'to every region ' * 24 + 'except production', 'No']}, self.FILLER])
+        option = self.page.locator('.hd-respond').first
+        option.evaluate('''e => window.scrollBy(0, e.getBoundingClientRect().bottom - 40 - document.getElementById('status').getBoundingClientRect().top)''')
+        self.keys('1')
+        self.assert_not_answered()
+        expect(option).to_be_in_viewport(ratio=1)
+        self.keys('1')
+        expect(self.page.locator('.ask-answered')).to_contain_text('except production')
+        # Nor is the last of many options.
+        options = [f'Option {n}' for n in range(1, 10)]
+        self.page.set_viewport_size({'width': 390, 'height': 500})
+        for mode in ('choice', 'multi'):
+            with self.subTest(mode=mode):
+                self.watch_answers([{'type': 'ask', 'id': 'pick', 'mode': mode, 'prompt': 'Which?', 'options': options}, self.FILLER])
+                self.keys('9')
+                self.assert_not_answered()
+                self.assertEqual(self.page.locator('.hd-check:checked').count(), 0)
+                self.keys('9')
+                if mode == 'multi':
+                    expect(self.page.locator('.hd-check').last).to_be_checked()
+                    self.keys('Enter')
+                    self.page.wait_for_timeout(100)
+                    if not self.sent:
+                        self.keys('Enter')
+                expect(self.page.locator('.ask-answered')).to_contain_text('Option 9')
+        # A long name without spaces is shown as a whole.
+        for mode in ('choice', 'multi'):
+            with self.subTest(long=mode):
+                long = 'deployment-' + 'x' * 90 + '-production'
+                self.watch_answers([{'type': 'ask', 'id': 'pick', 'mode': mode, 'prompt': 'Which?', 'options': [long, 'other']}])
+                self.assertLessEqual(self.page.evaluate('''() => {
+                    const e = document.querySelector('.hd-checkbox, .hd-respond');
+                    return Math.max(e.getBoundingClientRect().right - e.closest('.panel').getBoundingClientRect().right, e.scrollWidth - e.clientWidth);
+                }'''), 0)
+
+    def test_answer_keys_stay_with_a_question_that_is_partly_in_view(self):
+        # Its buttons are under the edge and those of another question are in view.
+        staging = self.page.locator('[data-block-id="staging"]')
+        for size in ((1440, 900), (390, 700), (320, 256)):
+            for how in ('click', 'focus', 'press')[:3 if size[1] > 300 else 2]:  # in the last one no button fits
+                with self.subTest(size=size, how=how):
+                    self.page.set_viewport_size({'width': size[0], 'height': size[1]})
+                    self.watch_answers([self.FILLER, *self.approvals(), self.FILLER])
+                    self.page.evaluate('''() => {
+                        const button = document.querySelector('[data-block-id="staging"] .hd-respond').getBoundingClientRect();
+                        window.scrollBy(0, button.top + 12 - document.getElementById('status').getBoundingClientRect().top);
+                    }''')
+                    if how == 'click':
+                        staging.evaluate('e => e.click()')
+                    elif how == 'focus':
+                        staging.locator('.hd-respond').first.evaluate('e => e.focus({ preventScroll: true })')
+                    for n in range(3):
+                        if self.sent:
+                            break
+                        if how == 'press':  # as a screen reader does
+                            staging.locator('.hd-respond').first.evaluate('e => e.scrollIntoView({ block: "nearest" })')
+                            staging.locator('.hd-respond').first.evaluate('e => e.click()')
+                        else:
+                            self.keys('Enter')
+                        self.page.wait_for_timeout(150)
+                    self.assert_answered('staging', 'approved', '')
+
+    def test_answer_keys_press_the_highlighted_button(self):
+        # Enter once pressed the button with the focus, and not the highlighted one.
+        approve = self.page.locator('[data-block-id="staging"] .hd-respond').first
+        self.watch_answers(self.approvals())
+        approve.focus()
+        self.keys('l', 'Enter')
+        self.assert_answered('staging', 'changes-requested', '')
+        self.watch_answers(self.approvals())
+        self.page.locator('[data-block-id="staging"] .hd-respond').last.focus()
+        self.keys('Enter')
+        self.assert_answered('staging', 'changes-requested', '')
+        # A search that goes to another button highlights that one.
+        self.watch_answers(self.approvals())
+        self.keys('/')
+        expect(self.page.locator('#vim-prompt input')).to_be_focused()
+        self.page.keyboard.type('request changes')
+        self.keys('Enter')
+        approve.focus()
+        for _ in range(4):
+            self.keys('n')
+            if self.page.evaluate('''document.querySelector('[data-block-id="staging"] .err').matches('.hd-btn-active')'''):
+                break
+        self.keys('Enter')
+        self.assert_answered('staging', 'changes-requested', '')
+        # A button of the page that has the focus is not pressed once a jump highlights a question.
+        for jump in ((']',), ('l',)):
+            with self.subTest(jump=jump):
+                self.watch_answers(self.approvals())
+                self.page.locator('[data-report-action="archive"]').focus()
+                self.keys(*jump, 'Enter')
+                self.assert_answered('production', 'changes-requested' if jump == ('l',) else 'approved', '')
+        # Escape gives up the question, and so does the button that has the focus.
+        for key in ('Enter', 'Space'):
+            with self.subTest(escape=key):
+                self.watch_answers(self.approvals())
+                approve.focus()
+                self.keys('Escape')
+                expect(self.page.locator('.panel.ask-focused')).to_have_count(0)
+                self.keys(key)
+                self.assert_not_answered()
+        # A button that kept the focus is not pressed for another question, or out of view.
+        self.watch_answers(self.approvals(self.FILLER))
+        approve.focus()
+        for _ in range(3):  # to its own start, to the text after it, to the next question
+            self.keys(']')
+        self.armed('deletion')
+        self.keys('Enter')
+        self.assert_answered('deletion', 'approved', '')
+        for key in ('Enter', 'Space'):
+            with self.subTest(key=key):
+                self.watch_answers(self.approvals(self.FILLER))
+                approve.focus()
+                self.page.evaluate('window.scrollBy(0, 900)')
+                self.keys(key)
+                self.assert_not_answered()
+                expect(approve).to_be_in_viewport(ratio=1)
+                self.keys(key)
+                self.assert_answered('staging', 'approved', '')
+
+    def test_answer_keys_answer_once(self):
+        # The page loads anew after an answer, so a key that is held or pressed twice meets the next question.
+        words = {'type': 'ask', 'id': 'words', 'mode': 'text', 'prompt': 'Say it'}
+        for again in ('held', 'twice'):
+            for key in ('Enter', 'y', '1'):
+                with self.subTest(key=key, again=again):
+                    self.watch_answers([words, *self.approvals()] if key == 'Enter' else self.approvals())
+                    if key == 'Enter':
+                        self.page.locator('.ask-text-input').click()
+                        self.page.keyboard.type('hello')
+                    for n in range(6):
+                        self.page.keyboard.down(key)
+                        if again == 'twice':
+                            self.page.keyboard.up(key)
+                        if n == 0:
+                            expect(self.page.locator('.ask-answered')).to_have_count(1)
+                    self.page.wait_for_timeout(500 if again == 'held' else 0)
+                    self.page.keyboard.down(key) if again == 'held' else None
+                    self.page.keyboard.up(key)
+                    self.page.wait_for_timeout(200)
+                    self.assertEqual(len(self.sent), 1, self.sent)
+        # Nor does a page that was just loaded take a press of a button that has the focus.
+        self.watch_answers(self.approvals())
+        for key in ('Enter', 'Space'):
+            self.page.reload()
+            self.page.locator('.hd-respond').first.focus()
+            self.keys(key)
+        self.assert_not_answered()
+
+    def test_answer_keys_go_on_after_an_answer(self):
+        # On a page that is open for a while, live.js hears of the answer too.
+        self.watch_answers(self.approvals())
+        for count, block in enumerate(('production', 'staging', 'deletion'), 1):
+            self.page.wait_for_timeout(2200)
+            self.armed(block)
+            with self.page.expect_event('load'):
+                self.keys('y')
+            expect(self.page.locator('.ask-answered')).to_have_count(count)
+        self.assertEqual([block for block, _, _ in self.sent], ['production', 'staging', 'deletion'])
+
+    def test_answer_keys_go_on_whatever_the_address_says(self):
+        for query in ('#sec-2', '?block=staging'):
+            for first in ('deletion', 'staging'):
+                with self.subTest(query=query, first=first):
+                    self.watch_answers(self.approvals())
+                    self.page.goto('about:blank')
+                    self.page.goto(self.url + '/r/alpha/middle' + query)
+                    self.page.wait_for_timeout(450)
+                    self.armed('staging')
+                    if first == 'deletion':
+                        self.keys('Tab')
+                    self.armed(first)
+                    with self.page.expect_event('load'):
+                        self.keys('y')
+                    self.armed('production')
+                    self.assertEqual(self.sent, [(first, 'approved', '')])
+        # The page stays where it was. The next key goes to the question, and the one after answers.
+        for query in ('', '#sec-5', '?block=deletion'):
+            with self.subTest(far=query):
+                blocks = self.approvals()
+                self.watch_answers([blocks[0], self.FILLER, blocks[1], self.FILLER, blocks[2]])
+                self.page.goto('about:blank')
+                self.page.goto(self.url + '/r/alpha/middle' + query)
+                self.page.wait_for_timeout(450)
+                if not query:
+                    self.keys('Tab', 'Tab')
+                self.armed('deletion')
+                place = self.page.evaluate('scrollY')
+                with self.page.expect_event('load'):
+                    self.keys('y')
+                self.page.wait_for_timeout(600)
+                self.armed('production')
+                self.assertAlmostEqual(self.page.evaluate('scrollY'), place, delta=120)
+                self.keys('y')
+                self.assertEqual(len(self.sent), 1)
+                self.armed('production')
+                expect(self.page.locator('[data-block-id="production"] .ok')).to_be_in_viewport(ratio=1)
+                self.keys('y')
+                expect(self.page.locator('[data-block-id="production"] .ask-answered')).to_be_visible()
+                self.assertEqual(self.sent[-1], ('production', 'approved', ''))
+        # Back goes to the question that the address names then.
+        self.watch_answers(self.approvals())
+        self.page.goto('about:blank')
+        self.page.goto(self.url + '/r/alpha/middle?block=staging')
+        self.page.locator('#open-asks a[href="#sec-3"]').click()
+        self.page.wait_for_timeout(450)
+        self.armed('deletion')
+        with self.page.expect_event('load'):
+            self.keys('y')
+        self.armed('production')
+        self.page.go_back()
+        self.armed('staging')
+        self.page.wait_for_timeout(450)
+        self.keys('y')
+        expect(self.page.locator('[data-block-id="staging"] .ask-answered')).to_contain_text('approved')
+        self.assertEqual([sent[0] for sent in self.sent], ['deletion', 'staging'])
+        # At a question that is answered, no other one has the keys: by Back, Forward and a link.
+        for steps in (('link deletion', 'y', 'back', 'forward'), ('link deletion', 'y', 'link staging', 'y', 'back'), ('link deletion', 'y', 'contents deletion')):
+            with self.subTest(steps=steps):
+                self.watch_answers(self.approvals())
+                self.page.goto('about:blank')
+                self.page.goto(self.url + '/r/alpha/middle?block=staging')
+                for step in steps:
+                    self.page.wait_for_timeout(450)
+                    if step == 'y':
+                        with self.page.expect_event('load'):
+                            self.keys('y')
+                        self.armed('production')
+                    elif step in ('back', 'forward'):
+                        self.page.go_back() if step == 'back' else self.page.go_forward()
+                    else:
+                        where, name = step.split()
+                        self.page.evaluate('''([where, name]) => {
+                            const id = document.querySelector(`[data-block-id="${name}"]`).id;
+                            document.querySelector(`${where === 'link' ? '#open-asks' : '.toc'} a[href="#${id}"]`).click();
+                        }''', [where, name])
+                expect(self.page.locator('.panel.ask-focused')).to_have_count(0)
+                before = len(self.sent)
+                self.page.wait_for_timeout(450)
+                self.keys('y')
+                self.page.wait_for_timeout(150)
+                self.assertEqual(len(self.sent), before)
+                self.keys('Tab')
+                self.armed('production')
+
+    def test_answer_on_its_way_takes_no_field(self):
+        # A note that is begun meanwhile is not cut off, or its letters would be keys.
+        self.watch_answers([{'type': 'ask', 'id': 'words', 'mode': 'text', 'prompt': 'Say it'}, *self.approvals()])
+        held = []
+        self.page.route('**/respond', lambda route: held.append(route))
+        self.page.locator('[data-block-id="production"] .ok').click()
+        note = self.page.locator('[data-block-id="deletion"] .hd-note')
+        note.click()
+        expect(self.page.locator('.hd-respond:disabled')).not_to_have_count(0)
+        held[0].continue_()
+        expect(self.page.locator('[data-block-id="production"] .ask-answered')).to_contain_text('approved')
+        self.page.keyboard.type('not yet')
+        expect(note).to_have_value('not yet')
+        self.assertEqual(len(self.sent), 1)
+        # A text answer that is saved in place gives the keys back.
+        self.page.unroute('**/respond')
+        self.page.locator('.ask-text-input').click()
+        self.page.keyboard.type('hello')
+        self.keys('Enter')
+        expect(self.page.locator('[data-block-id="words"] .ask-answered')).to_contain_text('hello')
+        expect(self.page.locator('#status')).to_have_attribute('data-vim-mode', 'NORMAL')
+        self.keys('y')  # goes on to an open question, and the next one answers it
+        self.assertEqual(len(self.sent), 2)
+        self.armed('staging')
+        self.keys('y')
+        expect(self.page.locator('[data-block-id="staging"] .ask-answered')).to_contain_text('approved')
+        expect(note).to_have_value('not yet')
+
+    def test_answer_keys_stay_with_their_question_when_the_report_changes(self):
+        path = self.root / 'reports/alpha/middle/report.json'
+        for changed in (False, True):
+            with self.subTest(question_changed=changed):
+                self.watch_answers(self.approvals(self.FILLER))
+                self.page.wait_for_timeout(2000)  # live.js waits that long
+                self.page.locator('[data-block-id="staging"] .ask-prompt').click()
+                self.armed('staging')
+                self.keys('l')  # to "request changes"
+                top = self.page.evaluate('scrollY')
+                report = json.loads(path.read_text())
+                report['blocks'][-1]['prompt'] = 'Approve deletion now?'
+                if changed:
+                    report['blocks'][2]['prompt'] = 'Approve staging and production?'
+                with self.page.expect_event('load', timeout=10000):
+                    path.write_text(json.dumps(report))
+                self.page.wait_for_timeout(450)
+                self.assertAlmostEqual(self.page.evaluate('scrollY'), top, delta=2)
+                if changed:
+                    expect(self.page.locator('.panel.ask-focused')).to_have_count(0)
+                    self.keys('y')
+                    self.assert_not_answered()
+                else:
+                    self.armed('staging')
+                    self.keys('Enter')
+                    self.assert_answered('staging', 'changes-requested', '')
+        # If the page could not be loaded anew, a notification that is opened later still goes to its own.
+        for before in ('', '?block=deletion'):
+            for answered in ('false', 'true'):
+                with self.subTest(before=before, answered=answered):
+                    self.watch_answers(self.approvals())
+                    self.page.goto('about:blank')
+                    self.page.goto(self.url + '/r/alpha/middle' + before)
+                    self.page.wait_for_timeout(450)
+                    self.keys('Tab')
+                    self.armed('production' if before else 'staging')
+                    self.page.route('**/r/alpha/middle*', lambda route: route.abort(), times=1)
+                    self.page.evaluate(f'HDReload({answered})')
+                    self.page.wait_for_timeout(300)
+                    self.page.goto(self.url + '/r/alpha/middle?block=deletion')
+                    self.armed('deletion')
+        # N would be "no" on the new page, so the page waits until the search is over.
+        self.watch_answers(self.approvals(self.FILLER))
+        self.page.wait_for_timeout(2000)
+        self.keys('/')
+        expect(self.page.locator('#vim-prompt input')).to_be_focused()
+        self.page.keyboard.type('Approve')
+        self.keys('Enter')
+        report = json.loads(path.read_text())
+        report['blocks'][-1]['prompt'] = 'Approve deletion today?'
+        path.write_text(json.dumps(report))
+        expect(self.page.locator('#hd-reload-pending')).to_be_visible(timeout=10000)
+        self.keys('n')
+        self.assert_not_answered()
+
+    def test_answer_keys_follow_links_and_back(self):
+        self.watch_answers(self.approvals())
+        for name in ('staging', 'deletion'):
+            self.page.evaluate('id => { location.hash = document.querySelector(`[data-block-id="${id}"]`).id }', name)
+            self.armed(name)
+        self.page.locator('[data-block-id="deletion"] .hd-note').click()
+        self.page.go_back()
+        self.armed('staging')
+        expect(self.page.locator('[data-block-id="deletion"] .hd-note')).not_to_be_focused()
+        self.page.evaluate('document.querySelector(\'a[href="#content"]\').click()')  # past the header
+        self.armed('staging')
+        self.page.locator('[data-report-action="archive"]').focus()
+        self.page.go_back()  # to the same question, and Enter does not archive the report
+        self.armed('staging')
+        expect(self.page.locator('[data-report-action="archive"]')).not_to_be_focused()
+        self.page.locator('.open-asks-list a').first.click()
+        self.armed('production')
+        self.page.locator('.open-asks-list a').nth(1).click()
+        self.armed('staging')
+        self.page.reload()
+        self.page.wait_for_timeout(450)
+        self.armed('staging')
+        self.keys('Enter')
+        self.assert_answered('staging', 'approved', '')
+        # Back also returns to the place on the page.
+        blocks = self.approvals()
+        for where in ('.toc', '#open-asks'):
+            with self.subTest(where=where):
+                self.watch_answers([blocks[0], self.FILLER, *blocks[1:]])
+                self.page.evaluate('window.scrollTo(0, 300)')
+                self.page.wait_for_timeout(250)
+                self.page.evaluate('where => document.querySelector(`${where} a[href="#sec-4"]`).click()', where)
+                self.armed('deletion')
+                expect(self.page.locator('[data-block-id="deletion"] .ok')).to_be_in_viewport(ratio=1)
+                self.page.go_back()
+                self.page.wait_for_timeout(300)
+                self.assertAlmostEqual(self.page.evaluate('scrollY'), 300, delta=5)
+        # Back at the address without a place, the question of a notification has the keys, or none.
+        for query, back in (('?block=staging', 'staging'), ('', None)):
+            with self.subTest(query=query):
+                self.watch_answers(self.approvals())
+                self.page.goto(self.url + '/r/alpha/middle' + query)
+                self.page.wait_for_timeout(450)
+                self.page.locator('.open-asks-list a').last.click()
+                self.armed('deletion')
+                self.page.go_back()
+                if back:
+                    self.armed(back)
+                    self.keys('y')
+                    self.assert_answered(back, 'approved', '')
+                else:
+                    expect(self.page.locator('.panel.ask-focused')).to_have_count(0)
+                    self.keys('y')
+                    self.assert_not_answered()
+
+    def test_link_opened_in_another_tab_leaves_the_keys(self):
+        self.watch_answers(self.approvals())
+        link = self.page.locator('.open-asks-list a').last
+        for key in ('ControlOrMeta', 'Shift'):
+            with self.page.context.expect_page() as other:
+                link.click(modifiers=[key])
+            other.value.close()
+            self.armed('production')
+        self.keys('y')
+        self.assert_answered('production', 'approved', '')
+
+    def test_answer_does_not_fill_the_next_question(self):
+        # Firefox fills fields again by their order when a page is loaded anew.
+        ask = lambda name, *options: {'type': 'ask', 'id': name, 'mode': 'multi', 'prompt': f'Which {name}?', 'options': options}
+        for blocks in ([ask('vegetables', 'carrots', 'peas'), ask('files', 'delete', 'keep')], self.approvals()):
+            with self.subTest(first=blocks[0]['id']):
+                self.watch_answers(blocks)
+                first = self.page.locator(f'[data-block-id="{blocks[0]["id"]}"]')
+                if first.locator('.hd-check').count():
+                    first.locator('.hd-check').first.check()
+                first.locator('.hd-note').fill('only here')
+                with self.page.expect_event('load'):
+                    first.locator('.hd-respond').first.click()
+                self.assertEqual(self.sent[-1][2], 'only here')
+                self.page.wait_for_timeout(300)
+                self.assertEqual(self.page.locator('.hd-check:checked').count(), 0)
+                self.assertEqual(set(self.page.locator('.hd-note').evaluate_all('all => all.map(e => e.value)')), {''})
+                self.armed(blocks[1]['id'])
+        # Nor if several questions are filled in before the first one is sent.
+        self.watch_answers([ask('vegetables', 'carrots', 'peas'), ask('files', 'delete', 'keep'), ask('disks', 'erase', 'keep')])
+        for name in ('vegetables', 'files'):
+            self.page.locator(f'[data-block-id="{name}"] .hd-check').first.check()
+            self.page.locator(f'[data-block-id="{name}"] .hd-note').fill(f'for {name}')
+        self.page.locator('[data-block-id="vegetables"] .hd-respond').click()
+        expect(self.page.locator('[data-block-id="vegetables"] .ask-answered')).to_contain_text('carrots — for vegetables')
+        with self.page.expect_event('load'):
+            self.page.locator('[data-block-id="files"] .hd-respond').click()
+        self.page.wait_for_timeout(300)
+        self.assertEqual([(sent[0], sent[2]) for sent in self.sent], [('vegetables', 'for vegetables'), ('files', 'for files')])
+        self.assertEqual(self.page.locator('.hd-check:checked').count(), 0)
+        self.assertEqual(self.page.locator('[data-block-id="disks"] .hd-note').input_value(), '')
+
+    def test_enter_sends_a_typed_answer(self):
+        self.watch_answers([{'type': 'ask', 'id': 'words', 'mode': 'text', 'prompt': 'Say it'}, *self.approvals()])
+        field = self.page.locator('.ask-text-input')
+        self.armed('words')
+        self.keys('Enter')  # into the field
+        expect(field).to_be_focused()
+        self.keys('Enter')  # nothing is typed yet
+        self.assert_not_answered()
+        self.page.keyboard.type('yes 1')
+        self.assert_not_answered()
+        self.keys('Enter')
+        self.assert_answered('words', 'yes 1', '')
+        # A draft that is left and out of view is not sent for another question.
+        self.watch_answers([{'type': 'ask', 'id': 'words', 'mode': 'text', 'prompt': 'Say it'}, self.FILLER, *self.approvals()])
+        field.click()
+        self.page.keyboard.type('not done')
+        self.keys('Escape')
+        expect(self.page.locator('#status')).to_have_attribute('data-vim-mode', 'NORMAL')
+        self.page.locator('[data-block-id="staging"] .ok').scroll_into_view_if_needed()
+        self.keys('Enter')
+        self.assert_not_answered()
+        self.armed('production')
+        self.keys('Enter')
+        self.assert_answered('production', 'approved', '')
+        # Scrolled away from, it comes back. The keys do not go to another question meanwhile.
+        self.watch_answers([{'type': 'ask', 'id': 'words', 'mode': 'text', 'prompt': 'Say it'}, self.FILLER, *self.approvals()])
+        field.click()
+        self.page.keyboard.type('yes 2')
+        self.page.evaluate('window.scrollTo(0, document.body.scrollHeight)')
+        self.keys('Enter')
+        self.assert_not_answered()
+        self.armed('words')
+        self.keys('Enter')
+        self.assert_answered('words', 'yes 2', '')
+
+    def test_answer_keys_and_the_search(self):
+        # N is the next match until the search is closed, also if it found nothing.
+        for term in ('Needle', 'no such words', ''):
+            with self.subTest(term=term):
+                self.watch_answers(self.approvals(self.FILLER))
+                self.keys('/')
+                self.page.keyboard.type(term)
+                self.keys('Enter', 'n', 'n')
+                self.assert_not_answered()
+                self.keys('Escape', 'Tab', 'n')
+                self.assert_answered('production', 'changes-requested', '')
+        # The words that a question had before are not searched, so Y does not answer what it is now.
+        self.watch_answers(self.approvals())
+        self.page.locator('[data-block-id="production"] .ok').click()
+        expect(self.page.locator('[data-block-id="production"] .ask-answered')).to_be_visible()
+        blocks = self.approvals()
+        blocks[0]['prompt'] = 'Approve the whole rollout?'
+        self.rewrite_blocks(blocks)
+        expect(self.page.locator('.ask-then')).to_contain_text('Approve production?')
+        for opened in (False, True):
+            if opened:
+                self.page.locator('.ask-then summary').click()
+                expect(self.page.locator('.ask-then div')).to_be_visible()
+            self.keys('/')
+            expect(self.page.locator('#vim-prompt input')).to_be_focused()
+            self.page.keyboard.type('Approve production')
+            self.keys('Enter')
+            expect(self.page.locator('.vim-match')).to_have_count(0)
+            self.keys('Escape', 'Tab')
+        # Nor is the answer that it had: one of the options then may be another one now.
+        pick = {'type': 'ask', 'id': 'pick', 'mode': 'choice', 'prompt': 'Where to?', 'options': ['Staging area', 'Wait']}
+        self.watch_answers([pick, *self.approvals()])
+        self.page.locator('[data-block-id="pick"] .hd-respond').first.click()
+        expect(self.page.locator('[data-block-id="pick"] .ask-answered')).to_be_visible()
+        self.rewrite_blocks([{**pick, 'options': ['All regions', 'Wait']}, *self.approvals()])
+        expect(self.page.locator('.ask-earlier')).to_contain_text('Staging area')
+        self.keys('/')
+        expect(self.page.locator('#vim-prompt input')).to_be_focused()
+        self.page.keyboard.type('Staging area')
+        self.keys('Enter')
+        expect(self.page.locator('.vim-match')).to_have_count(0)
+        self.keys('Escape')
+        # A search for nothing goes nowhere, also if an earlier one found something.
+        self.watch_answers(self.approvals())
+        self.keys('/')
+        expect(self.page.locator('#vim-prompt input')).to_be_focused()
+        self.page.keyboard.type('staging')
+        self.keys('Enter', 'Tab')
+        self.armed('deletion')
+        self.keys('/')
+        expect(self.page.locator('#vim-prompt input')).to_be_focused()
+        self.keys('Enter')
+        self.armed('deletion')
+        self.keys('Escape')
+        # Enter that confirms a word of an input method does not end the search.
+        self.watch_answers(self.approvals())
+        self.keys('/')
+        expect(self.page.locator('#vim-prompt input')).to_be_focused()
+        self.page.keyboard.type('staging')
+        for word in ({'isComposing': True}, {'keyCode': 229}):
+            self.page.evaluate("init => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true, ...init}))", word)
+            expect(self.page.locator('#vim-prompt input')).to_be_focused()
+            self.armed('production')
+        self.page.evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', keyCode: 229, bubbles: true, cancelable: true}))")
+        self.assertFalse(self.page.evaluate('VimNav.searching()'))
+        self.normal()
+        self.keys('/')
+        expect(self.page.locator('#vim-prompt input')).to_be_focused()
+        self.page.keyboard.type('staging')
+        self.keys('Enter')
+        self.armed('staging')
+        self.keys('Escape')
+        # A search that ends in other text leaves the highlight where it was. While it is typed it
+        # passes other questions: "ro" is in "Approve".
+        self.watch_answers([*self.approvals(), {'type': 'prose', 'markdown': 'The rollback plan is ready.'}])
+        self.page.locator('[data-block-id="staging"] .hd-note').click()
+        self.page.keyboard.type('mine')
+        self.normal()
+        self.keys('l', '/')
+        expect(self.page.locator('#vim-prompt input')).to_be_focused()
+        self.page.keyboard.type('rollback')
+        self.keys('Enter')
+        self.armed('staging')
+        self.keys('Enter')
+        self.page.wait_for_timeout(150)
+        if not self.sent:  # its buttons were not in view
+            self.keys('Enter')
+        self.assert_answered('staging', 'changes-requested', 'mine')
+        # Y answers the question that the search went to.
+        for between, words in (((), 'Approve staging'), ((self.FILLER,), 'Approve staging'), ((), 'Second')):
+            with self.subTest(apart=bool(between), words=words):
+                blocks = self.approvals(*between)
+                blocks[1 + len(between)]['title'] = 'Second gate'  # the list of open questions has it too
+                self.watch_answers(blocks)
+                self.keys('/')
+                expect(self.page.locator('#vim-prompt input')).to_be_focused()
+                self.page.keyboard.type(words)
+                expect(self.page.locator('.vim-match-current')).to_be_visible()
+                self.keys('Enter')
+                self.armed('staging')
+                self.keys('y')
+                self.assert_answered('staging', 'approved', '')
+
+    def test_finished_report_with_unusable_answers_asks_nothing(self):
+        path = self.root / 'reports/alpha/middle/report.json'
+        report = json.loads(path.read_text())
+        report['blocks'] = self.approvals()
+        answers = path.with_name('responses.json')
+        other = {'version': 1, 'project': 'beta', 'run': 'other', 'responses': {'staging': {'block': 'staging', 'value': 'approved', 'at': '2026-01-01T00:00:00Z'}}}
+        for text, why in (('{bad', 'cannot be read'), (json.dumps(other), 'belong to another report')):
+            for status in ('done', 'awaiting-review'):
+                with self.subTest(why=why, status=status):
+                    report['status'] = status
+                    path.write_text(json.dumps(report))
+                    answers.write_text(text)
+                    self.report()
+                    closed = status == 'done'
+                    expect(self.page.locator('.ask-answered')).to_have_count(3 if closed else 0)
+                    expect(self.page.locator('.hd-respond')).to_have_count(0 if closed else 6)
+                    expect(self.page.locator('#open-asks')).to_have_count(0 if closed else 1)
+                    if closed:
+                        expect(self.page.locator('.ask-answered').first).to_contain_text(why)
+                    answers.unlink()
+
     def test_answer_keys_ignore_the_note_of_a_failed_answer(self):
         # "Not saved" beside the first button must not make N press that button.
         address, sent = self.url + '/r/alpha/middle', []
@@ -868,6 +1580,7 @@ class BrowserTests(unittest.TestCase):
                 with self.subTest(block=block['type'], query=query):
                     sent.clear()
                     self.page.goto(address + query)
+                    self.page.wait_for_timeout(450)
                     for count, (key, value) in enumerate((('y', yes), ('n', no), ('y', yes), ('n', no)), 1):
                         self.keys(key)
                         button = self.page.locator(f'.hd-respond[data-value="{value}"]')

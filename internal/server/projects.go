@@ -237,7 +237,7 @@ func buildHistory(entries []store.Entry, limit int) (runs []historyRun, total in
 	for _, e := range sorted {
 		var resps []historyAnswer
 		if e.ArchifyRoot == "" {
-			if file, err := respond.Load(e.Dir); err == nil {
+			if file, err := respond.LoadFor(e.Dir, e.Project, e.Run); err == nil {
 				resps = make([]historyAnswer, 0, len(file.Responses))
 				for id, r := range file.Responses {
 					r.Asked = nil

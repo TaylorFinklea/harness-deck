@@ -106,7 +106,15 @@ func patch(path string, allowMissing bool, mutate func(doc map[string]any) error
 	if err != nil {
 		return err
 	}
-	return AtomicWrite(path, append(out, '\n'), 0o644)
+	return AtomicWrite(path, append(out, '\n'), Perm(path))
+}
+
+// Perm is the mode to write a file with again: a private one stays private.
+func Perm(path string) os.FileMode {
+	if info, err := os.Stat(path); err == nil {
+		return info.Mode().Perm()
+	}
+	return 0o644
 }
 
 // Lock takes the same exclusive advisory lock Patch uses, on an arbitrary

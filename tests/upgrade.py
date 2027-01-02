@@ -219,6 +219,9 @@ def seed_files(inst, project_name):
         r['project'] = project_name if 'hide-me' not in str(d) else 'hide-me'
         (d / 'report.json').write_text(json.dumps(r, indent=2) + '\n')
         inst.cli('old', 'validate', str(d / 'report.json'))
+        # Nobody answers within the second in which a report is written. There the order is not
+        # known, and an answer from the old build would be asked for once more.
+        os.utime(d / 'report.json', (time.time() - 60,) * 2)
 
 
 def seed_live(inst, project):

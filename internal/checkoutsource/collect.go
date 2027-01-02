@@ -669,8 +669,8 @@ func (c *collector) answers(dir *os.Root, missing State, rep *manifest.Report) (
 		st, why = Ambiguous, "The answers file repeats a field or could not be fully checked."
 	case f.Version != 0 && f.Version != 1: // files from before the field have none
 		st, why = Unsupported, "The answers file uses a version this build does not read."
-	case f.Project != rep.Project || f.Run != rep.ID:
-		st, why = Ambiguous, "The answers file belongs to a different report."
+	case f.Elsewhere(rep.Project, rep.ID):
+		return respond.File{}, Ambiguous, "The answers file belongs to a different report." // Deck asks anew
 	default:
 		return f, Read, ""
 	}

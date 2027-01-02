@@ -332,7 +332,7 @@ func TestAnswerCountsOnlyForItsWords(t *testing.T) {
 func TestAnswerWithoutItsWords(t *testing.T) {
 	dir := t.TempDir()
 	at := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
-	old := `{"version":1,"run":"r","project":"p","responses":{"q":{"block":"q","value":"yes","at":"` + at.Format(time.RFC3339) + `"}}}`
+	old := `{"version":1,"run":"r","project":"p","updated":"` + at.Format(time.RFC3339) + `","responses":{"q":{"block":"q","value":"yes","at":"` + at.Format(time.RFC3339) + `"}}}`
 	if err := os.WriteFile(filepath.Join(dir, FileName), []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -346,7 +346,8 @@ func TestAnswerWithoutItsWords(t *testing.T) {
 		status  string
 		want    Standing
 	}{
-		{-time.Minute, waiting, Counts}, {900 * time.Millisecond, waiting, Counts}, {time.Second, waiting, NotKnown},
+		{-time.Minute, waiting, Counts}, {-100 * time.Millisecond, waiting, Counts}, {time.Second, waiting, NotKnown},
+		{0, waiting, NotKnown}, {900 * time.Millisecond, waiting, NotKnown}, // within one second nobody can tell
 		{time.Second, "done", Counts}, {time.Second, "answered", Counts}, {time.Second, "draft", Counts},
 	} {
 		if err := os.Chtimes(file, at.Add(c.written), at.Add(c.written)); err != nil {
@@ -447,6 +448,117 @@ func TestArchivingEndsNoDoubt(t *testing.T) {
 		rep.Archived = archived
 		if _, got, _ := f.For(rep, rep.Blocks[0]); got != NotKnown {
 			t.Errorf("archived %v: %s", archived, got)
+		}
+	}
+}
+
+// Answers stand beside another report once its folder is copied, or once an agent puts a new
+// report in the place of the old one. They must not count there, and they must not be lost.
+func TestAnswersToAnotherReportDoNotCount(t *testing.T) {
+	dir := t.TempDir()
+	b := question(t, "ship", "Ship it?")
+	record := func(run, value string) (File, error) {
+		return RecordIf(dir, "p", run, Response{Block: "ship", Value: value}, func(f File) (manifest.Block, error) {
+			if _, there := f.Responses["ship"]; there {
+				t.Error("the check saw the other answer")
+			}
+			return b, nil
+		})
+	}
+	if _, err := record("one", "yes"); err != nil {
+		t.Fatal(err)
+	}
+	f, err := LoadFor(dir, "p", "two")
+	if err != nil || !f.Other || len(f.Responses) != 0 {
+		t.Fatalf("%+v %v", f, err)
+	}
+	if f, err = LoadFor(dir, "p", "one"); err != nil || f.Other || f.Responses["ship"].Value != "yes" {
+		t.Fatalf("its own: %+v %v", f, err)
+	}
+	if f, err = record("two", "no"); err != nil || f.Run != "two" || len(f.Responses["ship"].Prior) != 0 {
+		t.Fatalf("%+v %v", f, err)
+	}
+	kept, _ := filepath.Glob(filepath.Join(dir, FileName+".other-*"))
+	if len(kept) != 1 {
+		t.Fatalf("kept %v", kept)
+	}
+	if data, err := os.ReadFile(kept[0]); err != nil || !strings.Contains(string(data), `"run": "one"`) {
+		t.Errorf("%s %v", data, err)
+	}
+}
+
+func TestALinkedAnswersFileIsRefused(t *testing.T) {
+	dir, elsewhere := t.TempDir(), filepath.Join(t.TempDir(), "theirs.json")
+	theirs := `{"version":1,"run":"r","project":"p","responses":{"ship":{"block":"ship","value":"yes","at":"2026-01-01T00:00:00Z"}}}`
+	if err := errors.Join(os.WriteFile(elsewhere, []byte(theirs), 0o600), os.Symlink(elsewhere, filepath.Join(dir, FileName))); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := Load(dir); err == nil || len(f.Responses) != 0 {
+		t.Errorf("read through the link: %+v", f)
+	}
+	if _, err := RecordIf(dir, "p", "r", Response{Block: "ship", Value: "no"}, func(File) (manifest.Block, error) { return question(t, "ship", "Ship it?"), nil }); err == nil {
+		t.Error("recorded")
+	}
+	if data, _ := os.ReadFile(elsewhere); string(data) != theirs {
+		t.Error("the other file changed")
+	}
+}
+
+// The file repeats the words of the report, so nobody may read it who cannot read that.
+func TestAnswersAreNoMorePublicThanTheirReport(t *testing.T) {
+	for _, c := range []struct{ report, answers, want os.FileMode }{{0o644, 0, 0o644}, {0o600, 0, 0o600}, {0o600, 0o644, 0o600}, {0o644, 0o600, 0o600}, {0o640, 0, 0o640}, {0o444, 0, 0o644&0o444 | 0o600}} {
+		dir := t.TempDir()
+		for name, mode := range map[string]os.FileMode{"report.json": c.report, FileName: c.answers} {
+			if mode != 0 {
+				path := filepath.Join(dir, name)
+				if err := errors.Join(os.WriteFile(path, []byte("{}"), 0o600), os.Chmod(path, mode)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if _, err := RecordIf(dir, "p", "r", Response{Block: "q", Value: "yes"}, func(File) (manifest.Block, error) { return question(t, "q", "Ship it?"), nil }); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(filepath.Join(dir, FileName))
+		if err != nil || info.Mode().Perm() != c.want {
+			t.Errorf("report %o, answers %o: now %o, want %o", c.report, c.answers, info.Mode().Perm(), c.want)
+		}
+	}
+}
+
+// What cannot be told apart from a stale or foreign approval does not count as one.
+func TestDoubtfulAnswersDoNotCount(t *testing.T) {
+	b := question(t, "ship", "Ship it?")
+	rep := &manifest.Report{Status: waiting, Blocks: []manifest.Block{b}}
+	good := `{"version":1,"run":"r","project":"p","responses":{"ship":{"block":"ship","value":"yes","at":"2026-01-02T10:00:00.2Z"}}}`
+	for name, c := range map[string]struct {
+		file, written string
+		counts        bool
+	}{
+		"good":             {good, "2026-01-02T09:59:59.9Z", true},
+		"fractions":        {good, "2026-01-02T10:00:00.9Z", false},
+		"another question": {strings.Replace(good, `"block":"ship"`, `"block":"sink"`, 1), "2026-01-01T00:00:00Z", false},
+		"no question":      {strings.Replace(good, `"block":"ship",`, "", 1), "2026-01-01T00:00:00Z", false},
+		"words unread":     {strings.Replace(good, `"value":`, `"asked":{"prompt":"Ship it?"},"value":`, 1), "2026-01-01T00:00:00Z", false},
+		"no name":          {strings.Replace(good, `"run":"r","project":"p",`, "", 1), "2026-01-01T00:00:00Z", false},
+		"half a name":      {strings.Replace(good, `"run":"r",`, "", 1), "2026-01-01T00:00:00Z", false},
+		"damaged":          {strings.Replace(good, `"version":1,`, "", 1)[:len(good)-13] + `,"version":"x"}`, "2026-01-01T00:00:00Z", false},
+	} {
+		dir := t.TempDir()
+		at, err := time.Parse(time.RFC3339, c.written)
+		if err != nil {
+			t.Fatal(err)
+		}
+		report := filepath.Join(dir, "report.json")
+		if err := errors.Join(os.WriteFile(filepath.Join(dir, FileName), []byte(c.file), 0o600), os.WriteFile(report, []byte("{}"), 0o600), os.Chtimes(report, at, at)); err != nil {
+			t.Fatal(err)
+		}
+		f, err := LoadFor(dir, "p", "r")
+		if (err != nil) != (name == "damaged") {
+			t.Errorf("%s: %v", name, err)
+		}
+		if _, standing, _ := f.For(rep, b); (standing == Counts) != c.counts || f.Open(rep, b) == c.counts {
+			t.Errorf("%s: %q, open %v, %+v", name, standing, f.Open(rep, b), f)
 		}
 	}
 }

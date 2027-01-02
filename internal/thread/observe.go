@@ -83,8 +83,11 @@ func (a *App) observeConversation(ctx context.Context, s *Source, now time.Time)
 	if errors.Is(err, threadsource.ErrReplaced) {
 		return observation{source: s.ID, problem: lostText, lost: true}
 	}
+	if errors.Is(err, threadsource.ErrForm) {
+		return failed(s.ID, "Thread cannot read this kind of conversation. It reads the sessions of Codex "+threadsource.Versions+" that were started in a terminal and are no fork. Nothing of it was used.")
+	}
 	if err != nil { // its text could hold a path or a message, so it is not shown
-		return failed(s.ID, "The conversation could not be read, is not in the supported form, or did not match what was enrolled. Nothing of it was used.")
+		return failed(s.ID, "The conversation could not be read, or did not match what was enrolled. Nothing of it was used.")
 	}
 	ids := map[string]bool{}
 	late := 0
@@ -164,6 +167,7 @@ func observeFolder(ctx context.Context, s *Source, before, now time.Time, exclud
 			o.notes = append(o.notes, "Its commits are not visible from here, because it is a linked worktree or uses another format. A worktree's commits count for its main checkout, if that is enrolled.")
 			continue
 		case g.Source == checkoutsource.FromGit:
+			o.partial = o.partial || g.State != checkoutsource.Absent
 		case g.Source == checkoutsource.FromBoard:
 			o.partial = o.partial || g.State != checkoutsource.Absent // many projects have none
 		case g.State == checkoutsource.Elsewhere: // it can look like a gap, but hides nothing of this project

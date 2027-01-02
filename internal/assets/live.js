@@ -23,8 +23,10 @@
   // typingInProgress guards the one user-hostile reload: an in-flight
   // agent heartbeating `live` telemetry rewrites report.json every few
   // seconds, and reloading mid-answer wipes whatever the user has typed
-  // into an ask. Focused input OR any non-empty draft or tick defers the reload.
+  // into an ask. Focused input OR any non-empty draft or tick defers the reload. So does a
+  // search, because N is its next match and would answer "no" on the new page.
   function typingInProgress() {
+    if (window.VimNav && VimNav.searching && VimNav.searching()) return true;
     var ae = document.activeElement;
     if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) return true;
     return !!window.HDDrafts && window.HDDrafts();
@@ -65,10 +67,10 @@
       }
       if (j.sig && j.sig !== R.sig) {
         if (typingInProgress()) {
-          showPending('report updated — tap to reload', function () { location.reload(); });
+          showPending('report updated — tap to reload', function () { HDReload(); });
           return;
         }
-        location.reload();
+        HDReload();
       }
     }).catch(function (err) {
       console.warn('harness-deck: live-reload sig check failed:', err);
