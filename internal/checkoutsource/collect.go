@@ -98,7 +98,7 @@ type Report struct {
 	Archived               bool
 	Questions              []Question
 	Drift                  []string // why the report itself flags possible drift
-	Answered               []string // ids that its own answers file has an answer for, also if it has no such question, for matching only
+	Answered               []Given  // what its own answers file has an answer for, also if it has no such question
 	AnswersRead            bool     // and that is all there is
 	Unresolved             string   // why nothing can be concluded from it
 	Foreign                bool     // not provably this project's, so none of its words are kept
@@ -115,6 +115,14 @@ const (
 	SharedID = "Two questions in this report share one id."
 )
 
+// Given is an answer that Deck has, for matching only. Asked is the Asked of the question
+// that it was given to, or empty if Deck did not keep those words. Then Doubt says that it may
+// have been given to an earlier question.
+type Given struct {
+	ID, Asked string
+	Doubt     bool
+}
+
 // QuestionState says what is known about one interactive block.
 type QuestionState string
 
@@ -129,12 +137,14 @@ type Question struct {
 	Kind, Prompt string
 	ID           string // exactly as the report has it, for matching only and never shown
 	Section      int    // its place in the report, from 1
-	Asked        string // names the question with all it says, see Asked
+	Asked        string // names the question with all it says, see manifest.Asked
+	Former       string // and how that was named until 2026, from the raw text
 	State        QuestionState
 	Why          string // for Unknown
 	Filed        bool   // Deck has an answer under its id, whatever that is worth
-	// Answer is matched by question id. responses.json does not record the
-	// wording it was given for, so the page must never imply that it does.
+	Worded       bool   // and kept its words, which are the same
+	Open         bool   // Deck asks it, also if it has an answer
+	// Answer is matched by question id, and it is for these words only if Worded says so.
 	Answer     string
 	Noted      bool      // a note qualifies the answer, so Answer is left out
 	AnsweredAt time.Time // as the source states it
@@ -406,13 +416,15 @@ func (c *collector) report(dir *os.Root, missing State, project string) (Report,
 		r.Title = "Untitled report"
 	}
 	r.Created, _ = time.Parse(time.RFC3339, rep.Created)
-	// Looked up after the file was read, so this is never earlier than what was read.
-	if info, err := dir.Lstat("report.json"); err == nil && info.ModTime().Before(c.Until) {
-		r.Written = info.ModTime()
-	}
-
 	answers, st, why := c.answers(dir, missing, rep)
 	r.answersState = st
+	// Looked up after the file was read, so this is never earlier than what was read.
+	if info, err := dir.Lstat("report.json"); err == nil {
+		if answers.Written = info.ModTime(); answers.Written.Before(c.Until) {
+			r.Written = answers.Written
+		}
+	}
+	waiting := !rep.Archived && rep.Status == "awaiting-review"
 	ids := map[string]int{}
 	for _, b := range rep.Blocks {
 		ids[manifest.InteractiveID(b)]++
@@ -436,8 +448,9 @@ func (c *collector) report(dir *os.Root, missing State, project string) (Report,
 		q := c.question(b)
 		q.Section = n + 1
 		id := manifest.InteractiveID(b)
-		answer, found := answers.Responses[id]
-		q.Filed = found
+		answer, standing, found := answers.For(rep, b)
+		_, known := answer.Question()
+		q.Filed, q.Worded, q.Open = found, known && standing == respond.Counts, waiting && answers.Open(rep, b)
 		switch {
 		case b.Body == nil || id == "":
 			q.State, q.Why = Unknown, "The question itself could not be read."
@@ -449,11 +462,19 @@ func (c *collector) report(dir *os.Root, missing State, project string) (Report,
 			q.State, q.Why = Unknown, why
 		case conflict[id]:
 			q.State, q.Why = Unknown, "A recorded answer is filed under one question and names another."
+		case standing == respond.OtherWords && waiting:
+			q.State = Pending
+		case standing == respond.OtherWords:
+			q.State = Inactive
 		case found && manifest.CheckAnswer(rep, id, answer.Value, answer.Values) != nil:
 			q.State, q.Why = Unknown, "The recorded answer is not one this question offers."
 		case found:
-			if q.AnsweredAt, q.Why = c.answeredAt(rep, answers, answer); q.Why != "" {
+			if q.AnsweredAt, q.Why = c.answeredAt(rep, answers, answer, q.Worded); q.Why != "" {
 				q.State, q.AnsweredAt = Unknown, time.Time{}
+				break
+			}
+			if standing != respond.Counts { // as Deck sees it, which asks once more
+				q.State, q.Why, q.AnsweredAt = Unknown, "The report was written after this answer, so it may belong to an earlier question.", time.Time{}
 				break
 			}
 			q.State, q.Noted = Answered, strings.TrimSpace(answer.Note) != ""
@@ -462,7 +483,7 @@ func (c *collector) report(dir *os.Root, missing State, project string) (Report,
 			if b.Type != manifest.TypeAsk && !q.Noted {
 				q.Answer = c.clean(answer.Value, 160)
 			}
-		case rep.Archived || rep.Status != "awaiting-review":
+		case !waiting:
 			q.State = Inactive
 		default:
 			q.State = Pending
@@ -470,15 +491,21 @@ func (c *collector) report(dir *os.Root, missing State, project string) (Report,
 		r.Questions = append(r.Questions, q)
 	}
 	if st == Read {
-		for id := range answers.Responses {
+		for id, a := range answers.Responses {
 			if id == "" || ids[id] == 0 {
 				r.answersState = Ambiguous // an answer to a question that is gone
 			}
-			if !conflict[id] {
-				r.Answered = append(r.Answered, id)
+			if !conflict[id] && ids[id] < 2 {
+				given := Given{ID: id}
+				if was, known := a.Question(); known {
+					given.Asked = manifest.Asked(was)
+				} else {
+					given.Doubt = waiting && answers.Since(rep, a)
+				}
+				r.Answered = append(r.Answered, given)
 			}
 		}
-		slices.Sort(r.Answered)
+		slices.SortFunc(r.Answered, func(a, b Given) int { return strings.Compare(a.ID, b.ID) })
 		r.AnswersRead = len(conflict) == 0
 	}
 	switch {
@@ -522,19 +549,20 @@ func (c *collector) answers(dir *os.Root, missing State, rep *manifest.Report) (
 }
 
 // answeredAt dates an answer, or says why its dates cannot be trusted. An
-// answer older than its report was given to some earlier version of it.
-func (c *collector) answeredAt(rep *manifest.Report, f respond.File, a respond.Response) (time.Time, string) {
+// answer older than its report was given to some earlier version of it, which
+// does not matter if it is worded: Deck kept its words, and they are the same.
+func (c *collector) answeredAt(rep *manifest.Report, f respond.File, a respond.Response, worded bool) (time.Time, string) {
 	at, err := time.Parse(time.RFC3339, a.At)
 	if err != nil {
 		return at, "The recorded answer has no readable time."
 	}
 	created, err := time.Parse(time.RFC3339, rep.Created)
-	if err != nil {
+	if err != nil && !worded {
 		return at, "The report has no readable time, so its recorded answer cannot be placed."
 	}
 	updated, err := time.Parse(time.RFC3339, f.Updated)
 	switch {
-	case at.Before(created):
+	case at.Before(created) && !worded:
 		return at, "The recorded answer is older than this report, so it may belong to an earlier question."
 	case at.After(c.Until):
 		return at, AfterCheck
@@ -572,7 +600,7 @@ func answerable(b manifest.Block) bool {
 }
 
 func (c *collector) question(b manifest.Block) Question {
-	q := Question{Asked: manifest.Asked(b), Kind: b.Type, ID: manifest.InteractiveID(b), Prompt: c.clean(manifest.BlockPrompt(b), 280)}
+	q := Question{Asked: manifest.Asked(b), Former: manifest.Asked(manifest.Block{Raw: b.Raw}), Kind: b.Type, ID: manifest.InteractiveID(b), Prompt: c.clean(manifest.BlockPrompt(b), 280)}
 	if q.Prompt == "" && b.Body != nil {
 		q.Prompt = "Untitled question"
 	}

@@ -59,13 +59,15 @@ project and deletes what was kept about it. `--all` does so for everything.
 - If an item changed after you opened it, nothing is saved, and what you typed is kept.
 - What you type is stored nowhere until you save or copy it. The browser asks before you
   close or reload a page with such words.
-- An answer in Deck counts for the words that it was given to. If Thread saw the question
-  change, and the answer may be from before that, the item is **Unclear** until its report does
-  not ask it any more. Then an answer in Deck settles it, and without one it stays Unclear.
-  While Deck shows an answer, its page offers no second one, so ask the lead to put it as a new
-  question, with an id of its own, or close it here. A question that Thread first sees in a
-  closed report is not shown. Thread goes by the date of the report file. If an open report
-  gets new words but keeps an older date, an earlier answer can still count for them.
+- An answer in Deck counts for the words that it was given to, and Deck keeps those words
+  with it. If a waiting report then changes the question, it is under **Needs you** again, and
+  you can answer it in Deck. Once its report does not ask it any more, only an answer to the
+  words that Thread last saw settles it. Without one it is **Unclear**.
+- Answers from before Deck kept the words have only a date. If such an answer may be from
+  before the question changed, the item is **Unclear**, and says if Deck asks you once more.
+  If it does not, ask the lead to put it as a new question, with an id of its own, or close it
+  here.
+- A question that Thread first sees in a closed report is not shown.
 - **Answer in Deck** opens the very question that you see. If it changed, or if Deck shows
   another report of the same name by then, Deck says so, and takes no answer from that page.
 - Thread does not see if a copied message was sent. The item is on your list again at the

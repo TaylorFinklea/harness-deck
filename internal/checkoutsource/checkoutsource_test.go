@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TaylorFinklea/harness-deck/internal/manifest"
 	"github.com/TaylorFinklea/harness-deck/internal/respond"
 )
 
@@ -105,6 +106,11 @@ func putReport(t *testing.T, dir, project, run, status, created string, blocks .
 	put(t, filepath.Join(at, "report.json"), fmt.Sprintf(
 		`{"schema":"harness-deck/report@1","id":%q,"project":%q,"harness":"x","title":"Report %s","status":%q,"created":%q,"blocks":[%s]}`,
 		run, project, run, status, created, strings.Join(blocks, ",")))
+	if when, err := time.Parse(time.RFC3339, created); err == nil { // and the file is as old
+		if err := os.Chtimes(filepath.Join(at, "report.json"), when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return at
 }
 
@@ -299,6 +305,59 @@ func TestReplacedQuestionDoesNotInheritItsAnswer(t *testing.T) {
 	putReport(t, project, "app", "r", awaiting, "2026-12-23T14:40:00-06:00", strings.Replace(approvalBlock, "the plan", "deleting the archive", 1))
 	if q := collect(t, project).Reports[0].Questions[0]; q.State != Unknown || q.Answer != "" || !q.AnsweredAt.IsZero() || !strings.Contains(q.Why, "older than this report") {
 		t.Errorf("question = %+v", q)
+	}
+}
+
+// If Deck kept the words that an answer was given to, no date matters.
+func TestSavedWordsDecide(t *testing.T) {
+	long := strings.Replace(approvalBlock, "the plan", strings.Repeat("the plan ", 6<<10), 1)
+	pick := strings.Replace(approvalBlock, `"approval"`, `"ask","mode":"choice","options":["a","b"]`, 1)
+	other := strings.Replace(pick, `"a"`, `"c"`, 1)
+	for name, tc := range map[string]struct {
+		was, value, now, status string
+		want                    QuestionState
+		worded, open            bool
+	}{
+		"same":                        {approvalBlock, "approved", approvalBlock, awaiting, Answered, true, false},
+		"same, finished":              {approvalBlock, "approved", approvalBlock, "done", Answered, true, false},
+		"same, and long":              {long, "approved", long, awaiting, Answered, true, false},
+		"other options":               {pick, "a", other, awaiting, Pending, false, true},
+		"other options, finished":     {pick, "a", other, "done", Inactive, false, false},
+		"two questions have that id":  {approvalBlock, "approved", approvalBlock + "," + pick, awaiting, Unknown, false, true},
+		"two questions, finished":     {approvalBlock, "approved", approvalBlock + "," + pick, "done", Unknown, false, false},
+		"another type, same as title": {approvalBlock, "approved", pick, awaiting, Pending, false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := app(t)
+			dir := putReport(t, project, "app", "r", awaiting, "2026-12-23T14:10:00-06:00", tc.was)
+			for range 21 {
+				if _, err := respond.RecordIf(dir, "app", "r", respond.Response{Block: "ok", Value: tc.value, At: "2026-12-23T14:20:00-06:00"}, func(respond.File) (manifest.Block, error) {
+					rep, err := manifest.Parse([]byte(`{"blocks":[` + tc.was + `]}`))
+					if err != nil {
+						return manifest.Block{}, err
+					}
+					return rep.Blocks[0], nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			putReport(t, project, "app", "r", tc.status, "2026-12-23T14:40:00-06:00", tc.now) // newer than the answer
+			r := collect(t, project).Reports[0]
+			if q := r.Questions[0]; q.State != tc.want || q.Worded != tc.worded || q.Open != tc.open || !q.Filed || (q.Answer != "") != (tc.want == Answered) {
+				t.Errorf("question = %+v", q)
+			}
+			rep, err := manifest.Parse([]byte(`{"blocks":[` + tc.was + `]}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := []Given{{ID: "ok", Asked: manifest.Asked(rep.Blocks[0])}}
+			if strings.HasPrefix(name, "two questions") {
+				want = nil // nobody knows which of them
+			}
+			if !slices.Equal(r.Answered, want) {
+				t.Errorf("answered = %v, want %v", r.Answered, want)
+			}
+		})
 	}
 }
 
@@ -880,6 +939,23 @@ func TestInputPathsFollowTheFileSystem(t *testing.T) {
 		if dir, got, err := OpenDir(path); err == nil {
 			dir.Close()
 			t.Errorf("%q opened %s", path, got)
+		}
+	}
+}
+
+// An answer without its words is in doubt only while the report waits for its owner.
+func TestAnswerToAGoneQuestion(t *testing.T) {
+	for more, want := range map[string]bool{`"status":"awaiting-review"`: true, `"status":"awaiting-review","archived":true`: false, `"status":"done"`: false} {
+		project := filepath.Join(t.TempDir(), "app")
+		file := filepath.Join(project, ".harness/reports/r/report.json")
+		put(t, file, `{"schema":"harness-deck/report@1","project":"app","id":"r","created":"2026-12-23T10:00:00-06:00",`+more+`,"blocks":[]}`)
+		put(t, filepath.Join(filepath.Dir(file), "responses.json"), `{"version":1,"project":"app","run":"r","responses":{"q":{"block":"q","value":"yes","at":"2026-12-23T11:00:00-06:00"}}}`)
+		when := time.Date(2026, 12, 23, 20, 0, 0, 0, time.UTC)
+		if err := os.Chtimes(file, when, when); err != nil {
+			t.Fatal(err)
+		}
+		if r := collect(t, project).Reports[0]; len(r.Answered) != 1 || r.Answered[0].Doubt != want {
+			t.Errorf("%s: %+v", more, r.Answered)
 		}
 	}
 }

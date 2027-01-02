@@ -30,10 +30,10 @@ type observation struct {
 	under   string // the enrollment that allowed it, see Source.Enrolled
 	records []*Record
 	full    map[string]bool
-	runs    map[string]bool // the reports that were read, and whether all they ask was
-	unread  map[string]bool // those of them whose answers are not known
-	filed   map[string]bool // the questions that there is an answer for, also if none asks them
-	problem string          // nothing was read
+	runs    map[string]bool                 // the reports that were read, and whether all they ask was
+	unread  map[string]bool                 // those of them whose answers are not known
+	filed   map[string]checkoutsource.Given // the answers to questions, also if none asks them
+	problem string                          // nothing was read
 	notes   []string
 	partial bool
 	skipped int
@@ -154,7 +154,7 @@ func observeCheckout(ctx context.Context, s *Source, before, now time.Time) obse
 		return failed(s.ID, "The checkout could not be read, or changed while it was.")
 	}
 	read := facts.Board.State == checkoutsource.Read
-	o := observation{source: s.ID, runs: map[string]bool{}, unread: map[string]bool{}, filed: map[string]bool{}, full: map[string]bool{board: read, reports: !facts.NoReportFolder}}
+	o := observation{source: s.ID, runs: map[string]bool{}, unread: map[string]bool{}, filed: map[string]checkoutsource.Given{}, full: map[string]bool{board: read, reports: !facts.NoReportFolder}}
 	for _, g := range facts.Gaps {
 		switch {
 		case g.Source == checkoutsource.FromGit && g.State == checkoutsource.Unsupported:
@@ -322,8 +322,8 @@ func (o *observation) reports(list []checkoutsource.Report, now time.Time) {
 		waiting, run := !r.Archived && r.Status == "awaiting-review", RunKey(r.File, r.Project, r.Run)
 		// What such a report does not have any more is gone, whatever the others are like.
 		o.unread[run] = !r.AnswersRead
-		for _, id := range r.Answered {
-			o.filed[opaque(o.source, reports, "question", r.Run, id)] = true
+		for _, a := range r.Answered {
+			o.filed[opaque(o.source, reports, "question", r.Run, a.ID)] = a
 		}
 		o.runs[run] = !waiting || !r.Cut && !slices.ContainsFunc(r.Questions, func(q checkoutsource.Question) bool { return q.ID == "" })
 		rec := func(kind Kind, title, detail string) *Record {
@@ -335,17 +335,19 @@ func (o *observation) reports(list []checkoutsource.Report, now time.Time) {
 				kind = Question
 			}
 			x := rec(kind, q.Prompt, "In the report “"+r.Title+"”.")
-			x.created, x.written, x.asking = at, r.Written, waiting
+			x.created, x.written, x.asking, x.worded, x.offers = at, r.Written, waiting, q.Worded, q.Open
 			switch q.State {
 			case checkoutsource.Pending:
-				x.schedule(q.Prompt, now.Location())
+				if x.schedule(q.Prompt, now.Location()); q.Filed {
+					x.State = reworded
+				}
 			case checkoutsource.Unknown:
 				if !waiting {
 					continue // closed, so it asks for nothing any more
 				}
-				x.Stale = q.Filed || q.Why == checkoutsource.SharedID
-				if x.Note = join("It is not known if this was answered.", q.Why); q.Filed && q.Why != checkoutsource.AfterCheck {
-					x.Note = join(x.Note, askAnew)
+				x.Stale = q.Filed && !q.Open || q.Why == checkoutsource.SharedID
+				if x.Note = join("It is not known if this was answered.", q.Why); q.Filed && q.Why != checkoutsource.AfterCheck && q.Why != checkoutsource.SharedID {
+					x.Note = join(x.Note, x.inDeck())
 				}
 			case checkoutsource.Answered:
 				x.Settled, x.At = Recorded, q.AnsweredAt
@@ -358,7 +360,7 @@ func (o *observation) reports(list []checkoutsource.Report, now time.Time) {
 			default:
 				continue // no longer asked, so what was open before is now in doubt
 			}
-			x.Section, x.Asked = q.Section, q.Asked
+			x.Section, x.Asked, x.former = q.Section, q.Asked, q.Former
 			o.add(x, "question", r.Run, q.ID)
 		}
 		if len(r.Drift) > 0 && !r.Archived && r.Status != "draft" && (waiting || at.After(since)) {
@@ -392,16 +394,31 @@ func plural(n int, one, many string) string {
 // part of it, because a new date on the same words is no news, and neither is the
 // day that “tomorrow” then means. In the conversation it is one, because somebody said
 // it again, but a note that a rule adds to such a statement is not. The options of a
-// question are part of it, although only its prompt is shown here.
+// question are part of it, although only its prompt is shown here. That Deck takes one more
+// answer to it is no news about the question.
 func (r *Record) revision() string {
-	more := r.Note
+	more := strings.Replace(r.Note, askAgain, askAnew, 1)
 	if !r.Explicit() {
 		more = r.Due.UTC().Format(time.RFC3339) + string(r.DueBy)
 	}
 	return digest(string(r.Kind), r.Title, r.Detail, r.State, more, r.Asked)
 }
 
-const askAnew = "Deck shows that answer and offers no second one, so it has to be asked as a new question."
+const (
+	askAnew  = "Deck shows that answer and offers no second one, so it has to be asked as a new question."
+	askAgain = "Deck does not know either, so it asks once more."
+)
+
+// reworded is the state of a question that the owner answered when it had other words.
+const reworded = "reworded"
+
+// inDeck says what Deck does with a question whose answer is in doubt.
+func (r *Record) inDeck() string {
+	if r.offers {
+		return askAgain
+	}
+	return askAnew
+}
 
 // earlier is what is known of a question from the checks before this one. If the owner
 // closed it, and its record is gone since, that is what they closed. When a check last saw
@@ -420,17 +437,43 @@ func (p *Project) earlier(r, was *Record) *Record {
 	return nil
 }
 
-// answers settles if the answer in Deck is one to the words that a question has now. Deck
-// files an answer under the name of the question alone, so one from before the words
-// changed still stands there, and says nothing about the new ones. If it cannot be told,
-// the question is in doubt for as long as its report asks for anything. It is false if that
-// report is closed, and these words were not known before, or the answer may be from before
-// they came back. Then nobody asks them, and the answer must not stand beside them.
+// rename puts the name that a question has now in what was saved about the same words under
+// the former one, so that they are no change, and what the owner said about them stands.
+func (p *Project) rename(r, was *Record) {
+	if r.former == "" || r.former == r.Asked {
+		return
+	}
+	then := *r // if its record is gone since, as it would have been
+	then.Asked = r.former
+	before, now := then.revision(), r.revision()
+	if was != nil && was.Asked == r.former {
+		before, was.Asked = was.Rev, r.Asked
+		was.Rev = was.revision()
+		now = was.Rev
+	}
+	for _, a := range p.Acts {
+		for i := range a.On {
+			if s := &a.On[i]; s.ID == r.ID && s.Asked == r.former {
+				if s.Asked = r.Asked; s.Rev == before {
+					s.Rev = now
+				}
+			}
+		}
+	}
+}
+
+// answers settles if the answer in Deck is one to the words that a question has now. If Deck
+// kept the words that it was given to, they alone decide. Otherwise it is only filed under the
+// name of the question, so one from before the words changed still stands there, and says
+// nothing about the new ones. If it cannot be told, the question is in doubt for as long as
+// its report asks for anything. It is false if that report is closed, and these words were not
+// known before, or the answer may be from before they came back. Then nobody asks them, and
+// the answer must not stand beside them.
 func (r *Record) answers(was *Record, now time.Time) bool {
 	switch {
 	case r.Section == 0:
 		return true
-	case !r.asking && (was == nil || was.Asked != r.Asked):
+	case !r.asking && (was == nil || was.Asked != r.Asked && !r.worded):
 		return false
 	case was == nil:
 		return true
@@ -442,12 +485,12 @@ func (r *Record) answers(was *Record, now time.Time) bool {
 		}
 	}
 	switch {
-	case r.Settled != Recorded || r.Since.IsZero() || r.At.After(r.Since):
+	case r.Settled != Recorded || r.worded || r.Since.IsZero() || r.At.After(r.Since):
 	case !r.asking:
 		return false
 	default:
-		r.Settled, r.At, r.Stale = "", r.created, true
-		r.Note = "The question changed, and the answer in Deck may be to the earlier words. " + askAnew
+		r.Settled, r.At, r.Stale = "", r.created, !r.offers
+		r.Note = "The question changed, and the answer in Deck may be to the earlier words. " + r.inDeck()
 	}
 	return true
 }
@@ -498,6 +541,9 @@ func (p *Project) merge(o observation, now time.Time) {
 			others = append(others, r)
 		}
 	}
+	for _, r := range o.records {
+		p.rename(r, old[r.ID])
+	}
 	unasked := map[string]bool{} // left out here, but still in their report
 	o.records = slices.DeleteFunc(o.records, func(r *Record) bool {
 		unasked[r.ID] = !r.answers(p.earlier(r, old[r.ID]), now)
@@ -540,7 +586,9 @@ func (p *Project) merge(o observation, now time.Time) {
 			r.Gone = now
 		}
 		if r.Section > 0 && !r.Unchecked {
-			r.ended(read, o.filed[id], o.unread[r.Run])
+			// An answer to other words says nothing about these.
+			given, filed := o.filed[id]
+			r.ended(read, filed && !given.Doubt && (given.Asked == "" || given.Asked == r.Asked), o.unread[r.Run] || given.Doubt)
 		}
 	}
 	// A board has no ids. If one item left and just one like it came, they are the

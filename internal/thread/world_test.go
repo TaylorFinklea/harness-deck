@@ -93,7 +93,10 @@ func (w *world) boardIn(dir, day, body string) {
 
 func (w *world) board(n int, day, body string) { w.boardIn(w.conf[n].Checkouts[0], day, body) }
 
+// report writes one now, by the clock of the test.
 func (w *world) report(run, status, more, blocks string) {
+	w.t.Helper()
+	defer w.wrote(run, w.at)
 	w.write(filepath.Join(w.conf[0].Checkouts[0], ".harness/reports", run, "report.json"),
 		fmt.Sprintf(`{"schema":"harness-deck/report@1","id":%q,"project":"garden","harness":"test","title":"Garden guide release","status":%q,"created":"2026-12-23T10:00:00-06:00"%s,"blocks":[%s]}`, run, status, more, blocks))
 }

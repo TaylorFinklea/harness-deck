@@ -844,6 +844,9 @@ func (g *pager) why(r *Record) string {
 		if r.Section > 0 && r.Note != "" { // it is not that simple
 			return cmp.Or(covered, r.Note)
 		}
+		if r.State == reworded {
+			return join("You answered it in Deck, but it had other words then.", covered)
+		}
 		return join("No answer is recorded in Deck.", covered)
 	case Ask:
 		return cmp.Or(covered, "The lead asked for it in the conversation.")

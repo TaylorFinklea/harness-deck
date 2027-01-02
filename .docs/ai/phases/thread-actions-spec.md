@@ -140,18 +140,13 @@ This revision itself has not had a second review.
   that a holiday does not empty the lists.
 - **What you say after an item was closed**, such as a message copied about it, stays 7 days from then, and not 7 days
   from the closing. The consent text and the guide say so.
-- **Answers to other words.** Deck files an answer under the question's name alone. If Thread saw the words change and
-  the answer may be from before that, the item is unclear while its report asks it. The date of the report file decides,
-  and any doubt counts as unclear, also if the old words come back. Once the report does not ask it any more, only what
-  is in Deck then counts: with an answer the item is settled, and without one it stays unclear, as for every question
-  that is dropped. Thread cannot tell if it never saw the earlier words, first saw them with an answer that was over
-  a week old, or if the changed file of an open report has a date from between the last check and the answer. A closed
-  report has no such gap, because there Thread only takes the very words that it knew. Deck could settle this for good
-  by keeping with each answer what it was given to, and by refusing an answer to words that changed on an open page.
-  That changes the answer file, which every agent reads, and all report pages, so it is the owner's decision.
+- **Answers to other words.** Since `thread-answers-and-reports-spec.md`, Deck keeps with each answer what it was given
+  to. Then those words alone decide, and a question with other words waits again. For an older answer only dates are
+  known: if it may be from before the words changed, the item is unclear while its report asks it. Once the report does
+  not ask it any more, only what is in Deck then counts: with an answer the item is settled, and without one it stays
+  unclear, as for every question that is dropped.
 - **Answer in Deck** carries a fingerprint of the file and the question. The report page of the dashboard refuses the
-  link, and an answer sent from the page it opened, if that does not match any more. Another question on that page is
-  handled as Deck always did. Without such a link, nothing about reports and answers is different.
+  link, and an answer sent from the page it opened, if that does not match any more.
 - **Unsaved words** are only in the page. The browser asks before they are lost. A reload does not bring them back,
   because browser storage outlives Harness Deck and another program could then answer on that port.
 - **Reports** are read only where they are saved in the project's folder. Reading Deck's own report folder would

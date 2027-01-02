@@ -3,11 +3,15 @@ package thread
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/TaylorFinklea/harness-deck/internal/manifest"
 )
 
 // answeredAt records an answer in Deck at this very moment of the test's clock.
@@ -44,14 +48,20 @@ func TestAnAnswerDoesNotCountForOtherWords(t *testing.T) {
 			w.t.Errorf("%s: %s, %s", when, w.list("need"), w.list("unclear"))
 		}
 	}
-	open := func(w *world, when string) {
+	// open checks an answer whose words are not known. Deck asks once more if the report was
+	// written since, and otherwise it shows the answer and takes no other.
+	open := func(w *world, when string, asks bool) {
 		w.t.Helper()
 		row := w.row("selling the garden")
-		if text := strings.Join(append(row.Lines, row.Why), " "); row.Group != inUnclear || !strings.Contains(text, "The question changed, and the answer in Deck may be to the earlier words.") || strings.Contains(text, "No answer is recorded") {
+		why := "The question changed, and the answer in Deck may be to the earlier words."
+		if asks {
+			why = "The report was written after this answer, so it may belong to an earlier question. " + askAgain
+		}
+		if text := strings.Join(append(row.Lines, row.Why), " "); row.Group != inUnclear || !strings.Contains(text, why) || strings.Contains(text, "No answer is recorded") {
 			w.t.Errorf("%s: %s, %q, %q", when, row.Group, row.Why, row.Lines)
 		}
-		if row.Deck != "" || row.Can["o"] != "" || row.Can["r"] == "" || row.Can["d"] == "" {
-			w.t.Errorf("%s: Deck shows the earlier answer and takes no other: %v", when, row.Can)
+		if (row.Deck != "") != asks || (row.Can["o"] != "") != asks || row.Can["r"] == "" || row.Can["d"] == "" {
+			w.t.Errorf("%s: Deck asks is %v: %v", when, asks, row.Can)
 		}
 	}
 	t.Run("answered, checked, then changed", func(t *testing.T) {
@@ -64,9 +74,9 @@ func TestAnAnswerDoesNotCountForOtherWords(t *testing.T) {
 		w.report("r1", "awaiting-review", "", second)
 		w.wrote("r1", noon) // a copy can keep an old date
 		w.refresh(time.Hour)
-		open(w, "after the change")
+		open(w, "after the change", false)
 		w.refresh(time.Hour)
-		open(w, "one check later")
+		open(w, "one check later", false)
 		n := w.done("selling the garden")
 		for _, r := range w.view().Projects[0].Rows {
 			if strings.HasPrefix(r.ID, "deck-") {
@@ -86,7 +96,7 @@ func TestAnAnswerDoesNotCountForOtherWords(t *testing.T) {
 		w.report("r1", "awaiting-review", "", second)
 		w.wrote("r1", noon)
 		w.refresh(time.Hour)
-		open(w, "after both")
+		open(w, "after both", false)
 	})
 	t.Run("closed here and answered long ago", func(t *testing.T) {
 		w := start(t)
@@ -99,7 +109,7 @@ func TestAnAnswerDoesNotCountForOtherWords(t *testing.T) {
 		closed(w, "before the change")
 		w.report("r1", "awaiting-review", "", second)
 		w.refresh(24 * time.Hour)
-		open(w, "after the change")
+		open(w, "after the change", true)
 	})
 	t.Run("closed here, answered, changed with an old date, and not checked for long", func(t *testing.T) {
 		w := start(t)
@@ -111,7 +121,7 @@ func TestAnAnswerDoesNotCountForOtherWords(t *testing.T) {
 		w.report("r1", "awaiting-review", "", second)
 		w.wrote("r1", between)
 		w.refresh(9 * 24 * time.Hour)
-		open(w, "after the break")
+		open(w, "after the break", false)
 	})
 	for name, change := range map[string][2]string{"other options": {`"north","south"`, `"steel","brass"`}, "a newer report": {"2026-12-23T10:00:00", "2026-12-23T23:00:00"}} {
 		t.Run(name, func(t *testing.T) {
@@ -129,6 +139,12 @@ func TestAnAnswerDoesNotCountForOtherWords(t *testing.T) {
 			w.write(path, text)
 			w.refresh(24 * time.Hour)
 			row := w.row("Choose the bed")
+			if row.Group != inUnclear || row.Can["o"] == "" || !strings.Contains(strings.Join(append(row.Lines, row.Why), " "), askAgain) {
+				t.Errorf("%s, %v, %q, %q", row.Group, row.Can, row.Why, row.Lines)
+			}
+			w.wrote("r1", noon) // so Deck takes the answer as it is
+			w.refresh(time.Hour)
+			row = w.row("Choose the bed")
 			if row.Group != inUnclear || row.Can["o"] != "" || !strings.Contains(strings.Join(append(row.Lines, row.Why), " "), askAnew) {
 				t.Errorf("%s, %v, %q, %q", row.Group, row.Can, row.Why, row.Lines)
 			}
@@ -205,7 +221,7 @@ func TestAnAnswerDoesNotCountForOtherWords(t *testing.T) {
 	// by nothing else. steps are what the lead does, with a check after each.
 	const bed = `{"type":"ask","id":"go","mode":"choice","prompt":"Choose the bed","options":["north","south"]}`
 	metal, anew := strings.Replace(bed, `"north","south"`, `"steel","brass"`, 1), strings.NewReplacer(`"go"`, `"go2"`, "the bed", "another bed").Replace(bed)
-	const none, foreign, broken, rest = "none", "of another run", "broken", `{"type":"markdown","markdown":"Nothing else."}`
+	const none, foreign, broken, worded, rest = "none", "of another run", "broken", "with its words", `{"type":"markdown","markdown":"Nothing else."}`
 	type step struct{ status, blocks, answers string }
 	for name, tc := range map[string]struct {
 		steps []step
@@ -216,8 +232,11 @@ func TestAnAnswerDoesNotCountForOtherWords(t *testing.T) {
 		"changed, then closed":            {[]step{{"awaiting-review", metal, ""}, {"done", metal, ""}}, false, "there is an answer in Deck"},
 		"changed, dropped, then closed":   {[]step{{"awaiting-review", metal, ""}, {"awaiting-review", rest, ""}, {"done", rest, ""}}, false, "there is an answer in Deck"},
 		"changed, dropped and closed":     {[]step{{"awaiting-review", metal, ""}, {"done", rest, ""}}, false, "there is an answer in Deck"},
-		"changed, then asked anew":        {[]step{{"awaiting-review", metal, ""}, {"awaiting-review", anew, ""}}, false, "there is an answer in Deck"},
+		"changed, then asked anew":        {[]step{{"awaiting-review", metal, ""}, {"awaiting-review", anew, ""}}, true, "could not be used"},
+		"changed, then dropped":           {[]step{{"awaiting-review", metal, ""}, {"awaiting-review", rest, ""}}, true, "could not be used"},
 		"dropped":                         {[]step{{"awaiting-review", rest, ""}}, false, "there is an answer in Deck"},
+		"dropped, with its words":         {[]step{{"awaiting-review", rest, worded}}, false, "there is an answer in Deck"},
+		"changed and dropped, with them":  {[]step{{"awaiting-review", metal, worded}, {"awaiting-review", rest, worded}}, true, "no answer is recorded"},
 		"closed without the answer":       {[]step{{"done", metal, none}}, true, "no answer is recorded"},
 		"changed, closed without it":      {[]step{{"awaiting-review", metal, ""}, {"done", metal, none}}, true, "no answer is recorded"},
 		"closed with one of another run":  {[]step{{"done", bed, foreign}}, true, "could not be used"},
@@ -246,6 +265,8 @@ func TestAnAnswerDoesNotCountForOtherWords(t *testing.T) {
 					if err := os.Remove(path); err != nil {
 						t.Fatal(err)
 					}
+				case worded:
+					w.write(path, strings.Replace(string(data), `"value":`, `"asked":`+bed+`,"value":`, 1))
 				case foreign:
 					w.write(path, strings.Replace(string(data), `"r1"`, `"r0"`, 1))
 				case broken:
@@ -311,7 +332,7 @@ func TestAnAnswerDoesNotCountForOtherWords(t *testing.T) {
 		w.report("r1", "awaiting-review", "", second)
 		w.wrote("r1", w.at.Add(time.Minute))
 		w.refresh(time.Hour)
-		open(w, "after both")
+		open(w, "after both", true)
 	})
 	t.Run("changed and then answered between two checks", func(t *testing.T) {
 		w := start(t)
@@ -323,6 +344,19 @@ func TestAnAnswerDoesNotCountForOtherWords(t *testing.T) {
 		w.refresh(time.Hour)
 		closed(w, "answered after the change")
 	})
+	t.Run("answered and changed before the first check", func(t *testing.T) {
+		w := newWorld(t, "Garden")
+		w.app.Report = func(string, string, int, string) string { return "https://deck.example/r/garden/r1" }
+		w.report("r1", "awaiting-review", "", first)
+		w.answeredAt("r1", "go", "approved")
+		w.at = w.at.Add(time.Minute)
+		w.report("r1", "awaiting-review", "", second)
+		w.init().refresh(time.Hour)
+		open(w, "at the first check", true)
+		w.answeredAt("r1", "go", "approved")
+		w.refresh(time.Hour)
+		closed(w, "answered again")
+	})
 	t.Run("another layout", func(t *testing.T) {
 		w := start(t)
 		w.answeredAt("r1", "go", "approved")
@@ -332,6 +366,218 @@ func TestAnAnswerDoesNotCountForOtherWords(t *testing.T) {
 			t.Error("the words are the same")
 		}
 	})
+}
+
+// answeredTo records an answer with the words that the report has now, as Deck does.
+func (w *world) answeredTo(run, block, value string) {
+	w.t.Helper()
+	dir := filepath.Join(w.conf[0].Checkouts[0], ".harness/reports", run)
+	data, err := os.ReadFile(filepath.Join(dir, "report.json"))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	rep, err := manifest.Parse(data)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	b, err := manifest.Question(rep, block)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.answeredAt(run, block, value)
+	path := filepath.Join(dir, "responses.json")
+	if data, err = os.ReadFile(path); err != nil {
+		w.t.Fatal(err)
+	}
+	w.write(path, strings.Replace(string(data), `"value"`, `"asked":`+string(manifest.Words(b))+`,"value"`, 1))
+}
+
+// If Deck kept the words that an answer was given to, they alone decide, whatever the dates are.
+func TestTheWordsOfAnAnswerDecide(t *testing.T) {
+	t.Parallel()
+	const (
+		bed    = `{"type":"ask","id":"go","mode":"choice","prompt":"Choose the bed","options":["north","south"]}`
+		rest   = `{"type":"markdown","markdown":"Nothing else."}`
+		mine   = "You answered it in Deck, but it had other words then."
+		inNeed = "need"
+	)
+	metal, pump := strings.Replace(bed, `"north","south"`, `"steel","brass"`, 1), strings.Replace(bed, "the bed", "the pump", 1)
+	type step struct{ status, blocks, answer string } // an answer is to the words of this step
+	for name, tc := range map[string]struct {
+		steps []step
+		bed   string // where it is listed in the end, if at all
+		pump  string
+		not   string // what nothing may say
+	}{
+		"answered":           {[]step{{"", "", "north"}}, "", "", mine},
+		"and other options":  {[]step{{"", "", "north"}, {"awaiting-review", metal, ""}}, inNeed, "", askAnew},
+		"and other words":    {[]step{{"", "", "north"}, {"awaiting-review", pump, ""}}, "", inNeed, askAnew},
+		"and its words back": {[]step{{"", "", "north"}, {"awaiting-review", pump, ""}, {"awaiting-review", bed, ""}}, "", "", mine},
+		"and other words, and an answer to those":   {[]step{{"", "", "north"}, {"awaiting-review", pump, "south"}}, "", "", mine},
+		"and closed with other words":               {[]step{{"", "", "north"}, {"done", pump, ""}}, "", "", "the pump"},
+		"and dropped":                               {[]step{{"", "", "north"}, {"awaiting-review", rest, ""}}, "", "", mine},
+		"other words, answered and then dropped":    {[]step{{"awaiting-review", pump, "south"}, {"awaiting-review", rest, ""}}, "", "", mine},
+		"other words, answered and then closed":     {[]step{{"awaiting-review", pump, "south"}, {"done", pump, ""}}, "", "", mine},
+		"other words, closed in the same check":     {[]step{{"done", pump, "south"}}, "", "", mine},
+		"an answer to words that Thread never saw":  {[]step{{"?", pump, "south"}, {"awaiting-review", rest, ""}}, inUnclear, "", inDeck},
+		"the same, and the report is finished then": {[]step{{"?", pump, "south"}, {"done", rest, ""}}, inUnclear, "", inDeck},
+	} {
+		for _, date := range []string{"new", "old"} {
+			t.Run(name+", with a "+date+" date", func(t *testing.T) {
+				w := newWorld(t, "Garden")
+				w.app.Report = func(string, string, int, string) string { return "https://deck.example/r/garden/r1" }
+				w.report("r1", "awaiting-review", "", bed)
+				w.init().refresh(time.Hour)
+				for _, s := range tc.steps {
+					w.at = w.at.Add(time.Minute)
+					unseen := s.status == "?"
+					if unseen {
+						s.status = "awaiting-review"
+					}
+					if s.status != "" {
+						w.report("r1", s.status, "", s.blocks)
+					}
+					if s.answer != "" {
+						w.answeredTo("r1", "go", s.answer)
+					}
+					if at := w.at.Add(time.Minute); date == "new" {
+						w.wrote("r1", at)
+					} else {
+						w.wrote("r1", noon)
+					}
+					if !unseen {
+						w.refresh(time.Hour)
+					}
+				}
+				for _, when := range []string{"right after", "a day later"} {
+					for title, want := range map[string]string{"Choose the bed": tc.bed, "Choose the pump": tc.pump} {
+						if got := w.listed(title); got != (want != "") {
+							t.Fatalf("%s: %q is listed: %v. %s, %s", when, title, got, w.list("need"), w.list("unclear"))
+						} else if got {
+							row := w.row(title)
+							text := strings.Join(append(row.Lines, row.Why), " ")
+							if row.Group != want || (row.Can["o"] != "") != (want == inNeed) || strings.Contains(text, mine) != (want == inNeed) {
+								t.Errorf("%s: %q is in %s: %v, %q", when, title, row.Group, row.Can, text)
+							}
+						}
+					}
+					if strings.Contains(w.all(), tc.not) {
+						t.Errorf("%s: it says %q", when, tc.not)
+					}
+					w.refresh(24 * time.Hour)
+				}
+			})
+		}
+	}
+	t.Run("closed here, then answered and changed", func(t *testing.T) {
+		w := newWorld(t, "Garden")
+		w.report("r1", "awaiting-review", "", bed)
+		w.init().refresh(time.Hour)
+		w.done("Choose the bed")
+		w.answeredTo("r1", "go", "north")
+		if w.refresh(time.Hour); w.listed("Choose the bed") {
+			t.Error("it is closed, and answered too")
+		}
+		w.report("r1", "awaiting-review", "", pump)
+		if w.refresh(time.Hour); !w.listed("Choose the pump") {
+			t.Error("nobody answered or closed this")
+		}
+	})
+	// An older Deck writes the file without the words. Then the dates have to do again.
+	t.Run("the words are dropped", func(t *testing.T) {
+		w := newWorld(t, "Garden")
+		w.report("r1", "awaiting-review", "", bed)
+		w.init().refresh(time.Hour)
+		w.answeredTo("r1", "go", "north")
+		w.report("r1", "awaiting-review", "", pump)
+		w.refresh(time.Hour)
+		w.answeredAt("r1", "go", "north")
+		w.at = w.at.Add(-2 * time.Hour)
+		w.answeredAt("r1", "go", "north")
+		w.at = w.at.Add(2 * time.Hour)
+		w.refresh(time.Hour)
+		if row := w.row("Choose the pump"); row.Group != inUnclear {
+			t.Errorf("%s, %q", row.Group, row.Why)
+		}
+	})
+}
+
+// Until 2026, a question was named after the raw text of its block, with what Deck does not
+// show. Nothing of what the owner said about it changes with the new name.
+func TestWhatWasSaidStandsUnderANewName(t *testing.T) {
+	t.Parallel()
+	for name, gap := range map[string]time.Duration{"soon": time.Hour, "after the record of a closed item is gone": 9 * 24 * time.Hour} {
+		t.Run(name, func(t *testing.T) { whatWasSaidStands(t, gap) })
+	}
+}
+
+func whatWasSaidStands(t *testing.T, gap time.Duration) {
+	blocks := map[string]string{
+		"Paint the shed":   `{"type":"ask","id":"a","mode":"yesno","prompt":"Paint the shed?","options":[]}`,
+		"Order the gravel": `{"type":"approval","id":"b","title":"","prompt":"Order the gravel","hint":"not shown"}`,
+		"Move the fence":   `{"type":"approval","id":"c","pills":[{"text":"soon","level":""}],"prompt":"Move the fence"}`,
+		"Sell the mower":   `{"type":"approval","id":"d","title":"","prompt":"Sell the mower"}`,
+		"Plant the hedge":  `{"type":"approval","id":"e","title":"","prompt":"Plant the hedge"}`,
+	}
+	w := newWorld(t, "Garden")
+	w.app.Report = func(string, string, int, string) string { return "https://deck.example/r/garden/r1" }
+	w.report("r1", "awaiting-review", "", strings.Join(slices.Sorted(maps.Values(blocks)), ","))
+	w.at = noon.Add(-24 * time.Hour)
+	w.answeredAt("r1", "d", "approved") // before the report, so it is not known if it counts
+	w.at = noon
+	w.init().refresh(time.Hour)
+	w.done("Paint the shed")
+	w.fix("Order the gravel", "It is sand.", true)
+	w.undo(w.done("Move the fence"))
+	w.done("Sell the mower")
+	look := func() string {
+		var out []string
+		for _, r := range w.view().Projects[0].Rows {
+			out = append(out, strings.Join([]string{r.Group, r.Title, r.Note, r.News, strings.Join(r.Lines, "/")}, "|"))
+		}
+		slices.Sort(out)
+		return strings.Join(out, "\n")
+	}
+	w.refresh(time.Hour)
+	before := look()
+	// The state as that Deck had it.
+	st, rev := w.state(), map[string]string{}
+	for _, r := range st.Projects[0].Records {
+		for title, block := range blocks {
+			if strings.Contains(r.Title, title) {
+				was := r.Rev
+				r.Asked, r.Note = manifest.Asked(manifest.Block{Raw: []byte(block)}), strings.Replace(r.Note, askAgain, askAnew, 1)
+				r.Rev = r.revision()
+				if rev[was] = r.Rev; was == r.Rev {
+					t.Fatal("it has the same name")
+				}
+			}
+		}
+	}
+	for _, a := range st.Projects[0].Acts {
+		for i, s := range a.On {
+			for _, r := range st.Projects[0].Records {
+				if r.ID == s.ID {
+					a.On[i].Asked, a.On[i].Rev = r.Asked, rev[s.Rev]
+				}
+			}
+		}
+	}
+	data, err := json.Marshal(st)
+	if err != nil || len(rev) != len(blocks) {
+		t.Fatal(err, rev)
+	}
+	w.write(filepath.Join(w.app.Dir, StateName), string(data))
+	for _, gap := range []time.Duration{gap, time.Hour} {
+		if w.refresh(gap); look() != before {
+			t.Fatalf("it was\n%s\nand is\n%s", before, look())
+		}
+	}
+	// A real change still counts.
+	w.report("r1", "awaiting-review", "", strings.Replace(blocks["Paint the shed"], "shed", "shed red", 1))
+	if w.refresh(time.Hour); !w.listed("Paint the shed red") {
+		t.Error("this is another question")
+	}
 }
 
 // Names that only differ late are still two names.

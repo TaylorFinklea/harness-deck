@@ -226,7 +226,7 @@ type Record struct {
 	Quote  string    `json:"quote"`  // the words themselves, if Title is not all of them
 	Nearby string    `json:"nearby"` // what else its message says, which can qualify it
 	Cut    int       `json:"cut"`    // parts of that message that are not kept
-	State  string    `json:"state"`  // of a board card, or the rule of a check
+	State  string    `json:"state"`  // of a board card, the rule of a check, or reworded
 	Same   string    `json:"same"`   // equal for a board request with exactly these words on another board
 	At     time.Time `json:"at"`     // as the source states it, zero if it does not
 	Day    bool      `json:"day"`    // only the date of At is known
@@ -258,9 +258,12 @@ type Record struct {
 	Stale   bool      `json:"stale,omitempty"`   // no answer in Deck would count for these: it has one already, or for two questions
 
 	settled string    // before this check
+	former  string    // what Asked was for the same words until 2026
 	created time.Time // of the report of a question, as it says
 	written time.Time // and its file
 	asking  bool      // and that report waits for answers
+	worded  bool      // its answer is to exactly these words, which Deck kept
+	offers  bool      // Deck takes an answer to it, also if it has one
 	own     string    // id of this very sentence
 }
 
