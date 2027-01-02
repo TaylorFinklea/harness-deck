@@ -38,7 +38,7 @@ As of 2027-01-01
 - Close, correct or bring back an item where you read it, and copy an editable message for the lead
 - Get asked again when an agent rewords a question you answered, and see what you said to which wording
 - Include reports from Deck's own folder for the projects you name
-> Built and reviewed on a local branch. Off by default, not merged and not installed.
+> In main since January 1, off by default. In no release. Two acceptance reviews failed and were fixed, with no third.
 
 ## Later
 ### [later] Larkline view of the same STATUS.md
@@ -46,15 +46,15 @@ As of 2027-01-01
 
 ## Needs you
 - Try the first real Thread briefing, prepared for Seedkeep, and say what felt wrong or was missing
-- Decide whether the Thread branch goes into main and a release
+- Decide whether Thread goes into a release
+- Move the iPhone notification key to the new Mac by hand, then connect that Mac and the iPhone again
 
 ## Recently delivered
-- 2026-12-21 Confirmed independent iPhone access to the homelab while the laptop slept
+- 2027-01-01 Merged Thread, and answers that keep the wording they were given to, into main
 - 2026-12-19 Shipped Archify roadmap snapshots and version history to both hosts while preserving reports and decisions
-- 2026-12-19 Verified iPhone banners opened the Mac approval and homelab critical alert on their respective hosts
 - 2026-12-18 Installed the signed companion on iPhone and tested native notification rules with simulated delivery
 
 ## Not verified
 - Thread with a real project, that a phone cannot open it, and saved answer wording with the iPhone app
-- Real session hooks, configured fixers, and a third user test of the last fixes to report pages
+- Real session hooks, configured fixers, and a third acceptance review of the last report page fixes
 - Archify and status boards on a physical phone, plus Archify generation through Copilot CLI

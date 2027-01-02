@@ -1,5 +1,7 @@
 # harness-deck — roadmap
 
+> **History.** `STATUS.md` replaced this file in December 2026. It is no longer updated, and parts of it are out of date.
+
 ## Vision
 
 One place where any AI coding harness can publish a consistently-formatted report

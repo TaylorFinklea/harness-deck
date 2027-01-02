@@ -1,6 +1,6 @@
 # Beads Backlog viewer — Phase 2 spec (actions: claim / close / create)
 
-Status: **design — awaiting review**. Branch: `feat/beads-backlog-viewer` (continues Phase 1).
+Status: **shipped**, and Deck still supports it. The owner no longer uses Beads, and the board plans a Tickets view in its place. Branch: `feat/beads-backlog-viewer` (continues Phase 1).
 Bead: `harness-deck-5ph.2` (blocked-by the now-closed `5ph.1`).
 Builds directly on `beads-backlog-viewer-spec.md` (Phase 1, read-only). Decisions
 captured here + `decisions.md`. Approved: **separate `beads.writable` gate** +

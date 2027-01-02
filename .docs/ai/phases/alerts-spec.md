@@ -1,6 +1,6 @@
 # Alerts — spec
 
-_Status: implemented on `claude/project-thread-cpflp9` · 2026-12-07_
+_Status: shipped in v0.2.19 · written 2026-12-07_
 
 ## Problem
 

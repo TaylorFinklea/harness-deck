@@ -1,6 +1,6 @@
 # Beads backlog viewer — Phase 1 spec
 
-Status: **design — awaiting review**. Branch: `feat/beads-backlog-viewer` (off `main`).
+Status: **shipped**, and Deck still supports it. The owner no longer uses Beads, and the board plans a Tickets view in its place. Branch: `feat/beads-backlog-viewer` (off `main`).
 Bead: `harness-deck-5ph.1` (parent epic `harness-deck-5ph`; Phase 2 = `5ph.2`, blocked-by 5ph.1).
 Decisions captured in `.harness/reports/harness-deck/20260630-beads-backlog-mockups`
 (graph = **A, inline SVG DAG**; branch = **off main**).

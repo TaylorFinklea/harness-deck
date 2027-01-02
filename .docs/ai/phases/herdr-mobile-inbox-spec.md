@@ -1,6 +1,6 @@
 # herdr mobile inbox — spec
 
-_Status: draft for review · 2026-06-28 · author: Opus (Claude Code)_
+_Status: shipped in v0.2.19 · written 2026-06-28 · author: Opus (Claude Code)_
 
 ## Problem
 

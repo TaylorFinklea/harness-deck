@@ -1,6 +1,6 @@
 # Search query language (JQL-like filters + autocomplete) — spec
 
-Status: design approved 2026-06-15 (brainstorming). Implementation: phased
+Status: shipped. Design approved 2026-06-15 (brainstorming). Implementation: phased
 workflow. Promotes the "Search filters" Later item to a Now milestone.
 
 ## Goal

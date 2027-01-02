@@ -1,6 +1,6 @@
 # Self-describing binary: contract delivery
 
-**Status:** in progress · **Author:** Opus · **Date:** 2026-06-09
+**Status:** shipped in v0.2.4 · **Author:** Opus · **Date:** 2026-06-09
 
 ## Problem
 

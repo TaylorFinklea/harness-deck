@@ -1,7 +1,7 @@
 # Plan: answers keep their wording, and Thread reads Deck's own report folder
 
-Status: approved by the owner on January 1, 2027, with the three picks at the end. Based on
-`feature/thread-actions` at 15a2396.
+Status: approved by the owner on January 1, 2027, with the three picks at the end. Built, and merged into main the same
+day. It is in no release yet. It was based on `feature/thread-actions` at 15a2396.
 
 ## Order
 

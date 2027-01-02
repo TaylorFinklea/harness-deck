@@ -1,8 +1,9 @@
 # Thread in Harness Deck: act on what you read
 
 Status: approved by the owner on December 30, 2026, for milestone 1 on a local branch, without merging, releasing
-or installing. Milestones 2 and 3 wait for their own go-ahead. Written from an architect plan, a review by the
-other model family and transport tests in throwaway sessions. What milestone 1 does differently is at the end.
+or installing. Milestone 1 was merged into main on January 1, 2027, and is in no release yet. Milestones 2 and 3 wait
+for their own go-ahead. Written from an architect plan, a review by the other model family and transport tests in
+throwaway sessions. What milestone 1 does differently is at the end.
 
 ## What the owner asked for
 

@@ -348,10 +348,16 @@ Signing is load-bearing, not cosmetic: the macOS Application Firewall auto-allow
 Developer-ID-signed binaries and silently drops inbound connections to ad-hoc
 ones, which is what makes the phone/Tailscale path work out of the box.
 
-## Handoff docs (`.docs/ai/`)
+## Status and plans (`.docs/ai/`)
 
-`.docs/ai/{roadmap,current-state,decisions}.md` are the git-tracked source of
-truth for cross-session continuity. Read them at the start of a session and
-update them at the end — `current-state.md` is a short breadcrumb (blockers,
-build status, recent progress), `decisions.md` is an append-only ADR log.
-Multi-session design work lives in `.docs/ai/phases/<slug>-{spec,report}.md`.
+- `STATUS.md` is the roadmap board and the place to start: what is shipped, in
+  progress and next, what needs the owner, and what is not verified. Only the
+  lead session edits it. Run `hdeck status check .` after every edit.
+- `decisions.md` holds the durable decisions and their reasons.
+- `phases/<slug>-{spec,plan,report}.md` holds the design work of one feature.
+- `roadmap.md` and `current-state.md` are history from before the board. Do not
+  update them. Check an idea from their lists with the owner before building it.
+- `MEMORY.md` holds a few facts that a new session would otherwise relearn.
+- `handoff.md` is a private note and never committed, so a fresh clone has none.
+  This repo does not ignore it by itself. Write it only after
+  `git check-ignore -q .docs/ai/handoff.md` succeeds.

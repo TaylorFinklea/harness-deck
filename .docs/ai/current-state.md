@@ -1,5 +1,7 @@
 # harness-deck — current state
 
+> **History.** `STATUS.md` replaced this file in December 2026. It is no longer updated, and parts of it are out of date.
+
 _Loop state only. Shipped-work history → roadmap.md; rationale → decisions.md._
 
 
