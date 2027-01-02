@@ -124,6 +124,8 @@
   padding: 2px 12px 2px 24px;
   border-left: 2px solid var(--tn-bg-highlight);
 }
+.ask-prior-item summary { cursor: pointer; }
+.ask-prior-item div { white-space: pre-wrap; overflow-wrap: anywhere; padding: 4px 12px; color: var(--tn-fg-dark); }
 
 /* rendered-Markdown headings — report prose and the roadmap view */
 .prose h1, .prose h2, .prose h3, .prose h4, .prose h5, .prose h6,

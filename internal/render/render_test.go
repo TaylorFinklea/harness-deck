@@ -418,3 +418,34 @@ func TestReportPageCSP(t *testing.T) {
 		t.Error("nonce reused across renders")
 	}
 }
+
+// An answer that a later one replaced says if it was given to other words, and to which.
+func TestEarlierAnswersNameTheirWords(t *testing.T) {
+	rep, err := manifest.Parse([]byte(`{"schema": "harness-deck/report@1", "id": "r", "project": "p", "harness": "h", "title": "t",
+	  "status": "done", "created": "2026-05-18T18:39:50Z", "blocks": [{"type": "approval", "id": "go", "prompt": "Send it to everyone?"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := rep.Blocks[0].Raw
+	page, err := r.Report(rep, respond.File{Responses: map[string]respond.Response{"go": {Block: "go", Value: "changes-requested", Asked: now, Prior: []respond.PriorAnswer{
+		{Value: "same", Asked: now},
+		{Value: "other", Note: "<i>", Asked: []byte(`{"type": "approval", "id": "go", "prompt": "Send it to <six> testers?"}`)},
+		{Value: "unkept"},
+	}}}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`<div class="ask-prior-item">was <b>same</b></div>`,
+		`<details class="ask-prior-item"><summary>was <b>other</b> — &lt;i&gt; · given to other words</summary><div>Send it to &lt;six&gt; testers?`,
+		`<div class="ask-prior-item">was <b>unkept</b> · its question was not kept</div>`,
+	} {
+		if !strings.Contains(string(page), want) {
+			t.Errorf("the page has no %s", want)
+		}
+	}
+}

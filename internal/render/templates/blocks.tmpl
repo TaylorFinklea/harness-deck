@@ -164,8 +164,11 @@
 
 {{define "ask-then" -}}
 {{with .Was}}<details class="ask-then"><summary>what it said then<span class="hd-hint">w</span></summary><div>{{.}}</div></details>{{end}}
-{{range .Answer.Prior}}<div class="ask-prior-item">was <b>{{.Value}}</b>{{with .Note}} — {{.}}{{end}}{{with .At}} · {{.}}{{end}}</div>{{end}}
+{{range .Prior}}{{if .Was}}<details class="ask-prior-item"><summary>{{template "ask-prior" .}} · given to other words</summary><div>{{.Was}}</div></details>
+{{- else}}<div class="ask-prior-item">{{template "ask-prior" .}}{{if not .Known}} · its question was not kept{{end}}</div>{{end}}{{end}}
 {{- end}}
+
+{{define "ask-prior"}}was <b>{{.Value}}</b>{{with .Note}} — {{.}}{{end}}{{with .At}} · {{.}}{{end}}{{end}}
 
 {{define "block-ask" -}}
 <section class="panel" data-vim-section id="{{.ID}}" data-block-id="{{.Body.ID}}" data-asked="{{.Asked}}">

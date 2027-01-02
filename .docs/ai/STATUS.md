@@ -55,6 +55,6 @@ As of 2027-01-01
 - 2026-12-18 Installed the signed companion on iPhone and tested native notification rules with simulated delivery
 
 ## Not verified
-- Thread with a real project, that a phone cannot open it, and saved answer wording with the iPhone app
+- Thread with a real project, that a phone cannot open it, saved answer wording with the iPhone app, and an independent look at the last fixes to report pages
 - Real session hooks and configured fixers
 - Archify and status boards on a physical phone, plus Archify generation through Copilot CLI

@@ -453,9 +453,15 @@ func (g *pager) latest(p *Project, r *Record) news {
 	return n
 }
 
+// dropped is true for a question that its report does not ask any more. A date in it is
+// not named then, because nothing is due.
+func (r *Record) dropped() bool {
+	return r.Section > 0 && !r.Gone.IsZero()
+}
+
 // dueNow is true if the moment came since the check before.
 func (g *pager) dueNow(r *Record) bool {
-	return r.reached(g.now) && !g.Before.IsZero() && !r.reached(g.Before)
+	return !r.dropped() && r.reached(g.now) && !g.Before.IsZero() && !r.reached(g.Before)
 }
 
 // conceal is true for words from a conversation whose permission does not fit right
@@ -737,7 +743,7 @@ func (g *pager) row(p *Project, r *Record) *Row {
 		out.Kind = "Answered"
 	case r.Settled == Likely:
 		out.Kind = "Likely settled"
-	case r.waits() && !r.Due.IsZero():
+	case r.waits() && !r.Due.IsZero() && !r.dropped():
 		switch reached := r.reached(g.now); {
 		case reached && r.DueBy == Deadline:
 			out.Kind = "Deadline passed"
@@ -777,7 +783,7 @@ func (g *pager) row(p *Project, r *Record) *Row {
 	}
 	other := r.State == reworded && r.Settled == ""
 	if other {
-		say("You answered it in Deck, but it had other words then.")
+		say(otherWords)
 	}
 	if !other || r.Gone.IsZero() {
 		say(g.why(r))
@@ -832,21 +838,24 @@ func (g *pager) row(p *Project, r *Record) *Row {
 
 // why is one plain sentence on what a record is, and what it is not.
 func (g *pager) why(r *Record) string {
-	reached := r.reached(g.now)
+	reached, by := r.reached(g.now), r.DueBy
+	if r.dropped() {
+		by = ""
+	}
 	switch {
 	case r.Settled == Recorded:
 		return r.Note
-	case r.DueBy == FollowUp && reached && r.Kind == Hold:
+	case by == FollowUp && reached && r.Kind == Hold:
 		return "The time in this message has come. That alone does not lift the hold."
-	case r.DueBy == FollowUp && reached:
+	case by == FollowUp && reached:
 		return "The time set for this has come. That is a reminder, not a permission."
-	case r.DueBy == Deadline && reached:
+	case by == Deadline && reached:
 		return "It was due " + g.due(r) + ". Nothing here says if it was met."
-	case r.DueBy == Deadline && r.waits():
+	case by == Deadline && r.waits():
 		return "It is due " + g.due(r) + "."
-	case r.DueBy == FollowUp && r.Kind == Hold && r.waits():
+	case by == FollowUp && r.Kind == Hold && r.waits():
 		return "Nothing read here lifts it. It comes up again " + g.due(r) + "."
-	case r.DueBy == FollowUp && r.waits():
+	case by == FollowUp && r.waits():
 		return "It comes up again " + g.due(r) + "."
 	}
 	covered := ""
@@ -956,7 +965,10 @@ func (g *pager) finish(row *Row, v *ProjectView) {
 	}
 	parts := []string{p.Sources[0].Enrolled} // a page from before a removal shows nothing that counts
 	for _, x := range shown {
-		parts = append(parts, x.ID, x.Rev, x.words(), x.Nearby, fmt.Sprint(x.Cut, x.Gone.IsZero(), x.Settled, x.State, x.Again.UnixNano(), x.Due.Unix()))
+		parts = append(parts, x.ID, x.Rev, x.words(), x.Nearby, fmt.Sprint(x.Cut, x.Gone.IsZero(), x.Settled, x.Again.UnixNano(), x.Due.Unix()))
+		if x.dropped() { // nothing else names what is known of an answer to it
+			parts = append(parts, x.State, x.Note)
+		}
 		if x.Part == conversation { // a new date of a board or a report is no news
 			parts = append(parts, x.At.UTC().Format(time.RFC3339Nano))
 		}

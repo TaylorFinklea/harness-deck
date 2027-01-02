@@ -495,6 +495,8 @@ const (
 // reworded is the state of a question that the owner answered when it had other words.
 const reworded = "reworded"
 
+const otherWords = "Your last answer in Deck was to other words."
+
 // inDeck says what Deck does with a question whose answer is in doubt.
 func (r *Record) inDeck() string {
 	if r.offers {
@@ -672,7 +674,7 @@ func (p *Project) merge(o observation, now time.Time) {
 			// An answer to other words says nothing about these.
 			given, filed := o.filed[id]
 			r.ended(read, filed && !given.Doubt && (given.Asked == "" || given.Asked == r.Asked), o.unread[r.Run] || given.Doubt)
-			if r.Settled == "" && given.Asked != "" {
+			if r.State = ""; r.Settled == "" && r.Note == "" && given.Asked != "" {
 				r.State = reworded
 			}
 		}

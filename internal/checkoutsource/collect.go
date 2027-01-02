@@ -119,8 +119,8 @@ const (
 )
 
 // Given is an answer that Deck has, for matching only. Asked is the Asked of the question
-// that it was given to, or empty if Deck did not keep those words. Then Doubt says that it may
-// have been given to an earlier question.
+// that it was given to, or empty if Deck did not keep those words. Doubt says that it may have
+// been given to an earlier question, or to another one with the same id.
 type Given struct {
 	ID, Asked string
 	Doubt     bool
@@ -624,11 +624,11 @@ func (c *collector) report(dir *os.Root, missing State, project string) (Report,
 			if id == "" || ids[id] == 0 {
 				r.answersState = Ambiguous // an answer to a question that is gone
 			}
-			if !conflict[id] && ids[id] < 2 {
-				given := Given{ID: id}
+			if !conflict[id] {
+				given := Given{ID: id, Doubt: ids[id] > 1}
 				if was, known := a.Question(); known {
 					given.Asked = manifest.Asked(was)
-				} else {
+				} else if !given.Doubt {
 					given.Doubt = waiting && answers.Since(rep, a)
 				}
 				r.Answered = append(r.Answered, given)

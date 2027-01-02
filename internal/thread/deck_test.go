@@ -211,7 +211,7 @@ func TestDeckAnswerToOtherWords(t *testing.T) {
 	}
 	w.deckQuestion(dir, "one", "garden", "Buy a tractor?")
 	w.refresh(time.Hour)
-	if r := w.row("Buy a tractor"); r.Group != inNeed || !strings.Contains(r.Why, "it had other words then") {
+	if r := w.row("Buy a tractor"); r.Group != inNeed || !strings.Contains(r.Why, otherWords) {
 		t.Errorf("%+v", r)
 	}
 }

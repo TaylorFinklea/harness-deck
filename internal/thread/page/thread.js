@@ -438,15 +438,17 @@
     checking = true;
     notice = null;
     drawAround();
-    const first = !view.check, before = new Map(projects.flatMap(p => p.timeline).map(r => [r.id, r.group + r.title]));
+    const first = !view.check, before = new Map(projects.flatMap(p => p.timeline).map(r => [r.id, r.group + r.shown]));
+    const waited = projects.flatMap(p => [...p.need, ...p.unclear, ...p.copied]).map(r => r.id);
     // Something that is back is marked until its owner says more, and that is no news each time.
-    const news = r => r.news && r.news !== 'Back' || !r.act && ![r.id, ...(r.was || [])].some(id => before.get(id) === r.group + r.title);
+    const news = r => r.news && r.news !== 'Back' || !r.act && ![r.id, ...(r.was || [])].some(id => before.get(id) === r.group + r.shown);
     let text;
     try {
       const v = await ask('check');
       checking = false;
       accept(v);
-      const n = projects.flatMap(p => p.timeline).filter(news).length, need = projects.flatMap(p => p.need).length;
+      const now = projects.flatMap(p => p.timeline), known = new Set(now.flatMap(r => [r.id, ...(r.was || [])]));
+      const n = now.filter(news).length + waited.filter(id => !known.has(id)).length, need = projects.flatMap(p => p.need).length;
       text = { text: first ? `Checked. ${need ? nth(need, 'thing needs', 'things need') + ' you' : 'Nothing needs you'}` : n ? `Checked. ${nth(n, 'thing is', 'things are')} new or changed` : 'Checked. Nothing changed' };
     } catch (e) {
       if (locked) return;

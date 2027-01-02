@@ -350,10 +350,8 @@ func TestSavedWordsDecide(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := []Given{{ID: "ok", Asked: manifest.Asked(rep.Blocks[0])}}
-			if strings.HasPrefix(name, "two questions") {
-				want = nil // nobody knows which of them
-			}
+			shared := strings.HasPrefix(name, "two questions") // nobody knows which of them
+			want := []Given{{ID: "ok", Asked: manifest.Asked(rep.Blocks[0]), Doubt: shared}}
 			if !slices.Equal(r.Answered, want) {
 				t.Errorf("answered = %v, want %v", r.Answered, want)
 			}

@@ -5,7 +5,7 @@
    A control is a button with class "hd-respond" and data-block; it carries
    either data-value (choice/yes-no/approval) or data-input (the id of a text
    field to read). On success the page reloads so the block re-renders in its
-   recorded-answer state. */
+   recorded-answer state, unless that would take what is filled in elsewhere. */
 (function () {
   'use strict';
 
@@ -37,20 +37,52 @@
     });
   }
 
+  // filled says if a field holds something that a reload would take. live.js asks too.
+  function filled(field) {
+    return field.type === 'checkbox' ? field.checked : field.value.trim() !== '';
+  }
+  window.HDDrafts = function (except) {
+    return Array.prototype.some.call(document.querySelectorAll('.hd-input, .hd-check'), function (field) {
+      return filled(field) && !(except && except.contains(field));
+    });
+  };
+
+  // lock keeps an answer as it is while it is on its way. The text field keeps its focus.
+  function lock(panel, on) {
+    panel.querySelectorAll('.hd-respond, .hd-check').forEach(function (e) { e.disabled = on; });
+    panel.querySelectorAll('.hd-input').forEach(function (e) { e.readOnly = on; });
+  }
+
+  // showSaved puts a saved answer in the place of its controls, without a reload.
+  function showSaved(panel, controls, answer, note) {
+    var line = document.createElement('div'), value = document.createElement('b');
+    line.className = 'ask-answered';
+    line.setAttribute('role', 'status');
+    value.textContent = answer;
+    line.append('▸ saved ', value, note ? ' — ' + note : '');
+    controls.replaceWith(line);
+    var link = document.querySelector('.open-asks-list a[href="#' + panel.id + '"]');
+    if (!link) return;
+    link.closest('li').remove();
+    document.querySelector('.open-asks-count').textContent =
+      document.querySelectorAll('.open-asks-list li').length + ' unanswered';
+  }
+
   // send keeps what was typed on the page until the answer is saved. If it is not, a line
   // under the controls says why. The buttons keep their own words, because Y and N look there.
   function send(btn, value, note, values) {
     var panel = btn.closest('.panel'), own = btn.innerHTML;
-    var buttons = panel ? panel.querySelectorAll('.hd-respond') : [btn];
     var line = panel && panel.querySelector('.ask-failed');
     if (line) line.textContent = '';
-    buttons.forEach(function (b) { b.disabled = true; });
+    if (panel) lock(panel, true); else btn.disabled = true;
     btn.textContent = 'recording…';
     post(btn, value, note, values).then(function () {
-      window.location.reload();
+      var controls = panel && panel.querySelector('.ask-controls');
+      if (controls && window.HDDrafts(panel)) showSaved(panel, controls, values ? values.join(', ') : value, note);
+      else window.location.reload();
     }).catch(function (err) {
       btn.innerHTML = own;
-      buttons.forEach(function (b) { b.disabled = false; });
+      if (panel) lock(panel, false); else btn.disabled = false;
       if (line) line.textContent = 'Not saved. ' + (err.why || 'Try again.');
       console.error('harness-deck: respond failed', err);
     });

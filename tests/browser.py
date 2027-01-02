@@ -922,7 +922,82 @@ class BrowserTests(unittest.TestCase):
                 # The other question on the same page did not change.
                 self.page.locator('#sec-2 .hd-respond').first.click()
                 expect(self.page.locator('#sec-2 .ask-answered')).to_contain_text('approved')
+                expect(field).to_have_value('only on Friday')
+                self.assertEqual(list(json.loads(saved.read_text())['responses']), ['other'])
+                self.page.reload()
                 expect(self.page.locator('#sec-1 .ask-prompt')).to_contain_text('Everyone instead')
+
+    def test_saving_one_answer_keeps_what_is_typed_in_another(self):
+        ship = {'type': 'approval', 'id': 'ship', 'prompt': 'Ship to testers?'}
+        name = {'type': 'ask', 'id': 'name', 'prompt': 'Name the testers', 'mode': 'text'}
+        days = {'type': 'ask', 'id': 'days', 'prompt': 'Which days?', 'mode': 'multi', 'options': ['Monday', 'Friday']}
+        self.rewrite_blocks([ship, name, days])
+        self.page.locator('#sec-1 .hd-note').fill('only the six')
+        self.page.locator('#sec-3 .hd-note').fill('<b>mornings</b>')
+        self.page.locator('#sec-3 .hd-check').first.check()
+        self.page.locator('#sec-3 .hd-check').last.check()
+        self.page.wait_for_timeout(2100)  # a page that just loaded does not look for news yet
+        self.page.locator('#sec-3 .hd-respond').click()
+        answered = self.page.locator('#sec-3 .ask-answered')
+        expect(answered).to_have_text('▸ saved Monday, Friday — <b>mornings</b>')
+        expect(self.page.locator('#sec-3 .ask-controls')).to_have_count(0)
+        expect(self.page.locator('.open-asks-count')).to_have_text('2 unanswered')
+        expect(self.page.locator('.open-asks-list a')).to_have_count(2)
+        # Deck hears of the answer, and does not reload either.
+        expect(self.page.locator('#hd-reload-pending')).to_be_visible(timeout=8000)
+        expect(self.page.locator('#sec-1 .hd-note')).to_have_value('only the six')
+        self.page.locator('#sec-2 .ask-text-input').fill('Ana')
+        self.page.locator('#sec-2 .hd-respond').click()
+        expect(self.page.locator('#sec-2 .ask-answered')).to_have_text('▸ saved Ana')
+        expect(self.page.locator('#sec-1 .hd-note')).to_have_value('only the six')
+        # While an answer is on its way, nothing can be added that it would not have.
+        held = []
+        self.page.route('**/respond', lambda route: held.append(route))
+        self.normal()
+        self.keys('Tab', 'y')
+        expect(self.page.locator('#sec-1 .hd-note')).to_have_js_property('readOnly', True)
+        held[0].fulfill(status=500, body='no')
+        expect(self.page.locator('#sec-1 .ask-failed')).to_have_text('Not saved. Try again.')
+        expect(self.page.locator('#sec-1 .hd-note')).to_have_js_property('readOnly', False)
+        self.page.unroute('**/respond')
+        # Nothing else is typed, so the last one reloads as ever.
+        self.normal()
+        self.keys('Tab', 'y')
+        expect(self.page.locator('#sec-1 .ask-answered')).to_contain_text('approved — only the six')
+        expect(self.page.locator('#sec-2 .ask-answered')).to_contain_text('answered Ana')
+        expect(self.page.locator('#sec-3 .ask-answered')).to_contain_text('answered Monday, Friday — <b>mornings</b>')
+        expect(self.page.locator('.open-asks')).to_have_count(0)
+
+    def test_saving_one_answer_keeps_what_is_ticked_in_another(self):
+        days = {'type': 'ask', 'id': 'days', 'prompt': 'Which days?', 'mode': 'multi', 'options': ['Monday', 'Friday']}
+        self.rewrite_blocks([{'type': 'approval', 'id': 'ship', 'prompt': 'Ship to testers?'}, days])
+        self.page.locator('#sec-2 .hd-check').last.check()
+        self.page.wait_for_timeout(2100)
+        self.page.locator('#sec-1 .hd-respond').first.click()
+        expect(self.page.locator('#sec-1 .ask-answered')).to_have_text('▸ saved approved')
+        expect(self.page.locator('#hd-reload-pending')).to_be_visible(timeout=8000)
+        expect(self.page.locator('#sec-2 .hd-check').last).to_be_checked()
+        # A key cannot tick what an answer on its way does not have.
+        held = []
+        self.page.route('**/respond', lambda route: held.append(route))
+        self.normal()
+        self.keys('Tab', 'Enter', '1')
+        self.assertEqual(json.loads(held[0].request.post_data)['values'], ['Friday'])
+        expect(self.page.locator('#sec-2 .hd-check').first).not_to_be_checked()
+        held[0].abort()
+
+    def test_tab_goes_on_from_an_answer_saved_in_place(self):
+        ask = lambda id: {'type': 'approval', 'id': id, 'prompt': f'Ship {id}?'}
+        for back, want in ((False, '#sec-3'), (True, '#sec-1')):
+            with self.subTest(back=back):
+                (self.root / 'reports/alpha/middle/responses.json').unlink(missing_ok=True)
+                self.rewrite_blocks([ask('one'), ask('two'), ask('three')])
+                self.page.locator('#sec-1 .hd-note').fill('not yet')
+                self.normal()
+                self.keys('Tab', 'y')
+                expect(self.page.locator('#sec-2 .ask-answered')).to_have_text('▸ saved approved')
+                self.keys('Shift+Tab' if back else 'Tab')
+                expect(self.page.locator(want)).to_have_class(re.compile('ask-focused'))
 
     def test_answer_to_other_words_is_asked_again(self):
         block = {'type': 'approval', 'id': 'ship', 'prompt': 'Ship to **testers**?'}
@@ -943,7 +1018,11 @@ class BrowserTests(unittest.TestCase):
         expect(then.locator('div')).not_to_be_visible()
         self.keys('n')
         expect(self.page.locator('.ask-answered')).to_contain_text('changes-requested')
-        expect(self.page.locator('.ask-prior-item')).to_contain_text('was approved — fine by me')
+        prior = self.page.locator('.ask-prior-item')
+        expect(prior.locator('summary')).to_have_text(re.compile(r'^was approved — fine by me · .* · given to other words$'))
+        expect(prior.locator('div')).not_to_be_visible()
+        prior.locator('summary').press('Enter')
+        expect(prior.locator('div')).to_have_text('Ship to **testers**?\nApprove or request changes')
         expect(self.page.locator('.ask-earlier')).to_have_count(0)
         self.page.goto(self.url)
         self.keys('g', 'p')

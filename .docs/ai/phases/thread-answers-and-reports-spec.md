@@ -347,3 +347,18 @@ before" is left out where it seemed to quote what was answered. A question that 
 recorded" if there is one to other words. "Nothing changed" counts what a check shows for the first time, and what moved.
 It also saw a closed report come back. That was the demo's agent, which wrote it as waiting again. Deck does what the file
 says, as before: if an agent publishes a closed report as waiting again, it is back.
+
+Its second run found two more things, and both are corrected. Saving one answer reloaded the page and took what was typed in
+another question, also in a refused one. Now the saved answer is shown in place while something is typed or ticked elsewhere. And an
+answer that a later one replaced stood below the new words without a mark. Now it says that it was given to other words, and
+unfolds to show them. If its question was not kept, it says that. Thread names no deadline any more for a question that its
+report dropped. The review before had asked for that, and it was left out of its commit by mistake.
+
+Reviews of these repairs: both reviewers, then twice more the one from the other family. Taken over: a field cannot change
+while its answer is saved, by hand or by key. Ticked boxes count as unsaved. Tab goes on from an answer saved in place. The
+summary after a check compares all that is shown, and counts what is gone. A page with an outdated explanation of a dropped
+question cannot close it. If two questions share an id, an answer to it is in doubt also once they are dropped. Rejected: the
+date of a dropped question still counts for its order within Unclear, and the focus does not jump to the next question by
+itself after an answer is saved in place, because a second Y could answer that one.
+
+There was no third acceptance run. The second one failed on the two points above, and its steps were repeated by a script.

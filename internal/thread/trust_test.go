@@ -236,7 +236,7 @@ func TestAnAnswerDoesNotCountForOtherWords(t *testing.T) {
 		"changed, then dropped":           {[]step{{"awaiting-review", metal, ""}, {"awaiting-review", rest, ""}}, true, "could not be used"},
 		"dropped":                         {[]step{{"awaiting-review", rest, ""}}, false, "there is an answer in Deck"},
 		"dropped, with its words":         {[]step{{"awaiting-review", rest, worded}}, false, "there is an answer in Deck"},
-		"changed and dropped, with them":  {[]step{{"awaiting-review", metal, worded}, {"awaiting-review", rest, worded}}, true, "it had other words then"},
+		"changed and dropped, with them":  {[]step{{"awaiting-review", metal, worded}, {"awaiting-review", rest, worded}}, true, otherWords},
 		"closed without the answer":       {[]step{{"done", metal, none}}, true, "no answer is recorded"},
 		"changed, closed without it":      {[]step{{"awaiting-review", metal, ""}, {"done", metal, none}}, true, "no answer is recorded"},
 		"closed with one of another run":  {[]step{{"done", bed, foreign}}, true, "could not be used"},
@@ -398,7 +398,7 @@ func TestTheWordsOfAnAnswerDecide(t *testing.T) {
 	const (
 		bed    = `{"type":"ask","id":"go","mode":"choice","prompt":"Choose the bed","options":["north","south"]}`
 		rest   = `{"type":"markdown","markdown":"Nothing else."}`
-		mine   = "You answered it in Deck, but it had other words then."
+		mine   = otherWords
 		inNeed = "need"
 	)
 	metal, pump := strings.Replace(bed, `"north","south"`, `"steel","brass"`, 1), strings.Replace(bed, "the bed", "the pump", 1)
@@ -743,7 +743,7 @@ func TestAddingAgainDeletesOnlyWhatWasAgreedTo(t *testing.T) {
 // the report is finished. The words before the last change need not be those of the answer.
 func TestWhatIsSaidAboutAnEarlierAnswer(t *testing.T) {
 	t.Parallel()
-	const bed, mine = `{"type":"approval","id":"go","prompt":"Dig the bed"}`, "You answered it in Deck, but it had other words then."
+	const bed, mine = `{"type":"approval","id":"go","prompt":"Dig the bed"}`, otherWords
 	dig := func(what string) string { return strings.Replace(bed, "the bed", what, 1) }
 	for name, tc := range map[string]struct {
 		checked bool // between the changes
@@ -789,7 +789,7 @@ func TestWhatIsSaidAboutAnEarlierAnswer(t *testing.T) {
 	}
 }
 
-// A page that did not say yet that there is an answer to other words cannot close the item.
+// A page with another explanation of an item than now cannot close it.
 func TestAnEarlierAnswerIsPartOfWhatIsShown(t *testing.T) {
 	t.Parallel()
 	const bed = `{"type":"approval","id":"go","prompt":"Dig the bed"}`
@@ -798,12 +798,64 @@ func TestAnEarlierAnswerIsPartOfWhatIsShown(t *testing.T) {
 	w.init().refresh(time.Hour)
 	path := filepath.Join(w.conf[0].Checkouts[0], ".harness/reports/r1/responses.json")
 	w.report("r1", "done", "", `{"type":"markdown","markdown":"Nothing else."}`)
-	w.write(path, "broken")
+	shown := map[string]string{}
+	for _, step := range []struct{ file, says, not string }{
+		{"broken", "could not be used", "other words"},
+		{`{"version":1,"project":"garden","run":"r1","responses":{"go":{"block":"go","value":"approved","at":"2026-12-23T12:30:00-06:00","asked":` + strings.Replace(bed, "bed", "pond", 1) + `}}}`, otherWords, "could not"},
+		{"broken", "could not be used", "other words"},
+		{`{"version":1,"project":"garden","run":"r1","responses":{}}`, "no answer is recorded", "other words"},
+	} {
+		w.write(path, step.file)
+		w.refresh(time.Hour)
+		r := w.row("Dig the bed")
+		text := r.Why + " " + strings.Join(r.Lines, " ")
+		if !strings.Contains(text, step.says) || strings.Contains(text, step.not) {
+			t.Errorf("after %.20q it says %q", step.file, text)
+		}
+		if was, ok := shown[r.Shown]; ok && was != text {
+			t.Errorf("%q and %q count as the same", was, text)
+		}
+		shown[r.Shown] = text
+	}
+}
+
+// A date in a question presses nobody once its report does not ask it any more.
+func TestADateInADroppedQuestionCountsForNothing(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "Garden")
+	w.report("r1", "awaiting-review", "", `{"type":"approval","id":"go","prompt":"Dig the bed by 2026-12-24"}`)
+	w.init().refresh(time.Hour)
+	if r := w.row("Dig the bed"); r.Kind != "Deadline" || !strings.Contains(r.Why, "It is due") {
+		t.Fatalf("%q, %q", r.Kind, r.Why)
+	}
+	w.report("r1", "done", "", `{"type":"markdown","markdown":"Nothing else."}`)
 	w.refresh(time.Hour)
-	before := w.row("Dig the bed").Shown
-	w.write(path, `{"version":1,"project":"garden","run":"r1","responses":{"go":{"block":"go","value":"approved","at":"2026-12-23T12:30:00-06:00","asked":`+strings.Replace(bed, "bed", "pond", 1)+`}}}`)
-	w.refresh(time.Hour)
-	if r := w.row("Dig the bed"); r.Shown == before || !strings.Contains(r.Why+strings.Join(r.Lines, " "), "it had other words then") {
-		t.Errorf("%v, %q, %q", r.Shown == before, r.Why, r.Lines)
+	for _, later := range []time.Duration{time.Hour, 48 * time.Hour} {
+		w.refresh(later)
+		r := w.row("Dig the bed")
+		if text := r.Why + " " + strings.Join(r.Lines, " "); r.Kind != "Decision" || r.News != "" || strings.Contains(text, "due") {
+			t.Errorf("%q, %q, %q", r.Kind, r.News, text)
+		}
+	}
+}
+
+// If a report ends with two questions of one id, it is not known which one the answer was to.
+func TestADroppedQuestionWithASharedIDStaysInDoubt(t *testing.T) {
+	t.Parallel()
+	ask := func(what string) string { return `{"type":"approval","id":"go","prompt":"Dig the ` + what + `"}` }
+	for name, saved := range map[string]string{"with its words": `,"asked":` + ask("bed"), "without words": ""} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, "Garden")
+			w.report("r1", "awaiting-review", "", ask("bed"))
+			w.init().refresh(time.Hour)
+			w.write(filepath.Join(w.conf[0].Checkouts[0], ".harness/reports/r1/responses.json"),
+				`{"version":1,"project":"garden","run":"r1","responses":{"go":{"block":"go","value":"approved","at":"2026-12-23T12:30:00-06:00"`+saved+`}}}`)
+			w.report("r1", "done", "", ask("pond")+","+ask("well"))
+			w.refresh(time.Hour)
+			r := w.row("Dig the bed")
+			if text := r.Why + " " + strings.Join(r.Lines, " "); !strings.Contains(text, "It is not known if this was answered") || strings.Contains(text, "no answer") {
+				t.Errorf("%q", text)
+			}
+		})
 	}
 }

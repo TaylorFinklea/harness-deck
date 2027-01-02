@@ -125,6 +125,14 @@ type blockView struct {
 	Was    string            // what that answer was given to, if it was given to other words
 	Doubt  string            // why an answer does not count, if nothing is asked any more
 	Asked  string            // manifest.Asked, which the page sends with an answer
+	Prior  []priorView       // the answers before that one, newest first
+}
+
+// priorView is an answer that a later one replaced.
+type priorView struct {
+	respond.PriorAnswer
+	Was   string // what it was given to, if that is not what is asked now
+	Known bool   // its words were kept
 }
 
 // fallbackView backs block-fallback for unknown or unrenderable blocks.
@@ -206,6 +214,14 @@ func (r *Renderer) renderBlock(idx int, b manifest.Block, title string, rep *man
 				bv.Was, bv.Doubt = manifest.QuestionText(was), "given to other words"
 			} else if standing != respond.Counts {
 				bv.Doubt = "two questions share its id, so it is not known which one this was given to"
+			}
+			for _, prior := range answer.Prior {
+				was, known := respond.Response{Asked: prior.Asked}.Question()
+				pv := priorView{PriorAnswer: prior, Known: known}
+				if known && manifest.Asked(was) != bv.Asked {
+					pv.Was = manifest.QuestionText(was)
+				}
+				bv.Prior = append(bv.Prior, pv)
 			}
 		} else {
 			bv.Open = true
